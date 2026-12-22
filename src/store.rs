@@ -13,6 +13,9 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
+#[path = "wiki_store.rs"]
+pub mod wiki;
+
 /// The oldest schema version whose Kanzo can still use a database at the latest one.
 /// Adding a table or a column with a default leaves older versions working, so a board
 /// synced from a newer Kanzo still opens in an older one. Raise it to the new version
@@ -148,7 +151,84 @@ const MIGRATIONS: &[&str] = &[
      WHEN new.status <> 'doing' AND new.taken_by IS NOT NULL BEGIN
          UPDATE tasks SET taken_by = NULL WHERE id = new.id;
      END;",
+    // Fields for tracking work with a team and its customers. Empty is unset for each, so
+    // every one is NOT NULL and older code never sees a NULL it doesn't expect. Lists
+    // (customer_pic, issue_types, developers, reporters) are comma-separated, like tags.
+    // finish_at is `YYYY-MM-DDTHH:MM`, requested_at `YYYY-MM-DD`, both local time.
+    "ALTER TABLE tasks ADD COLUMN color TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN finish_at TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN dev_estimate TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN boss_estimate TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN customer_pic TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN requested_at TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN issue_types TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN developers TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN reporters TEXT NOT NULL DEFAULT '';
+     DROP TRIGGER events_task_updated;
+     CREATE TRIGGER events_task_updated AFTER UPDATE ON tasks
+     WHEN old.status IS new.status AND (old.title IS NOT new.title OR old.description IS NOT new.description
+         OR old.tags IS NOT new.tags OR old.url IS NOT new.url OR old.human IS NOT new.human
+         OR old.project_id IS NOT new.project_id OR old.priority IS NOT new.priority
+         OR old.color IS NOT new.color OR old.finish_at IS NOT new.finish_at
+         OR old.dev_estimate IS NOT new.dev_estimate OR old.boss_estimate IS NOT new.boss_estimate
+         OR old.customer_pic IS NOT new.customer_pic OR old.requested_at IS NOT new.requested_at
+         OR old.issue_types IS NOT new.issue_types OR old.developers IS NOT new.developers
+         OR old.reporters IS NOT new.reporters) BEGIN
+         INSERT INTO events (kind, task_id, project_id, project, status_to)
+         VALUES ('task.updated', new.id, new.project_id, (SELECT slug FROM projects WHERE id = new.project_id), new.status);
+     END;",
+    // The wiki: categories in a tree, each with its pages, each page with its comments. It has
+    // nothing to do with projects, and agents don't see it.
+    "CREATE TABLE wiki_categories (
+         id         INTEGER PRIMARY KEY AUTOINCREMENT,
+         parent_id  INTEGER REFERENCES wiki_categories(id) ON DELETE CASCADE,
+         name       TEXT NOT NULL,
+         position   REAL NOT NULL DEFAULT 0,
+         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+     );
+     CREATE INDEX wiki_categories_by_parent ON wiki_categories(parent_id);
+     CREATE TABLE wiki_pages (
+         id          INTEGER PRIMARY KEY AUTOINCREMENT,
+         category_id INTEGER NOT NULL REFERENCES wiki_categories(id) ON DELETE CASCADE,
+         title       TEXT NOT NULL,
+         description TEXT NOT NULL DEFAULT '',
+         tags        TEXT NOT NULL DEFAULT '',
+         status      TEXT NOT NULL DEFAULT 'draft',
+         priority    INTEGER,
+         created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+         updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+     );
+     CREATE INDEX wiki_pages_by_category ON wiki_pages(category_id);
+     CREATE TABLE wiki_comments (
+         id         INTEGER PRIMARY KEY AUTOINCREMENT,
+         page_id    INTEGER NOT NULL REFERENCES wiki_pages(id) ON DELETE CASCADE,
+         author     TEXT NOT NULL,
+         body       TEXT NOT NULL,
+         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+     );
+     CREATE INDEX wiki_comments_by_page ON wiki_comments(page_id);
+     CREATE TRIGGER wiki_categories_insert AFTER INSERT ON wiki_categories BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
+     CREATE TRIGGER wiki_categories_update AFTER UPDATE ON wiki_categories BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
+     CREATE TRIGGER wiki_categories_delete AFTER DELETE ON wiki_categories BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
+     CREATE TRIGGER wiki_pages_insert AFTER INSERT ON wiki_pages BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
+     CREATE TRIGGER wiki_pages_update AFTER UPDATE ON wiki_pages BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
+     CREATE TRIGGER wiki_pages_delete AFTER DELETE ON wiki_pages BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
+     CREATE TRIGGER wiki_comments_insert AFTER INSERT ON wiki_comments BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
+     CREATE TRIGGER wiki_comments_delete AFTER DELETE ON wiki_comments BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;",
 ];
+
+/// A task's marking color, the background of its card; "" is none.
+pub const TASK_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
+
+/// The issue types Settings starts with, until the user changes the list.
+const DEFAULT_ISSUE_TYPES: &str = "bug,feature,improvement,support";
+
+/// The extra fields a card can show on a line of its own; Settings picks them for the board and the list.
+pub const CARD_FIELDS: [&str; 8] =
+    ["issue_types", "developers", "reporters", "customer_pic", "requested_at", "dev_estimate", "boss_estimate", "finish_at"];
+
+/// A wiki page's statuses, in their order.
+pub const WIKI_STATUSES: [&str; 4] = ["draft", "review", "published", "archived"];
 
 const PROJECT_COLORS: &[&str] = &["gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 
@@ -235,6 +315,29 @@ pub struct Task {
     /// Who took it, while it's in doing. Left out when no one did, as on most tasks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken_by: Option<String>,
+    /// The card's marking color, one of `TASK_COLORS`. The extra fields below are left out
+    /// when empty, as on most tasks, to keep the board's reply small.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// When it was finished, `YYYY-MM-DDTHH:MM`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub finish_at: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dev_estimate: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub boss_estimate: String,
+    /// Who on the customer's side asked or gave feedback.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub customer_pic: Vec<String>,
+    /// When the customer asked, `YYYY-MM-DD`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub requested_at: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub issue_types: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub developers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reporters: Vec<String>,
     pub status: String,
     pub position: f64,
     pub created_at: String,
@@ -338,7 +441,38 @@ pub struct TaskPatch {
     pub escalated: Option<bool>,
     /// Who takes it, on a move to doing. Leaving doing clears it.
     pub taken_by: Option<String>,
+    /// The extra fields; for each, "" clears it. Lists are comma-separated.
+    pub extra: ExtraPatch,
 }
+
+/// The extra fields of a task, each `None` to leave it as it is.
+#[derive(Debug, Default, Clone)]
+pub struct ExtraPatch {
+    pub color: Option<String>,
+    pub finish_at: Option<String>,
+    pub dev_estimate: Option<String>,
+    pub boss_estimate: Option<String>,
+    pub customer_pic: Option<String>,
+    pub requested_at: Option<String>,
+    pub issue_types: Option<String>,
+    pub developers: Option<String>,
+    pub reporters: Option<String>,
+}
+
+/// The extra fields, checked and cleaned, in the order of `EXTRA_COLUMNS`.
+type CleanExtra = [Option<String>; 9];
+
+const EXTRA_COLUMNS: [&str; 9] = [
+    "color",
+    "finish_at",
+    "dev_estimate",
+    "boss_estimate",
+    "customer_pic",
+    "requested_at",
+    "issue_types",
+    "developers",
+    "reporters",
+];
 
 /// The most a comment saved with a task edit (`update_task`'s `comment`) can hold: 16 KiB of
 /// UTF-8, after trimming. Enough for a short Completed / Remaining / Verified / Next step note.
@@ -855,11 +989,25 @@ impl Store {
 
     const TASK_SELECT: &str = "SELECT t.id, p.slug, t.title, t.description, t.status, t.position,
             t.created_at, t.updated_at, (SELECT count(*) FROM comments c WHERE c.task_id = t.id), t.tags, t.human,
-            t.url, t.escalated, t.priority, t.taken_by
+            t.url, t.escalated, t.priority, t.taken_by,
+            t.color, t.finish_at, t.dev_estimate, t.boss_estimate, t.customer_pic, t.requested_at,
+            t.issue_types, t.developers, t.reporters
         FROM tasks t JOIN projects p ON p.id = t.project_id";
 
     fn task_row(r: &Row) -> rusqlite::Result<Task> {
+        let list = |i| -> rusqlite::Result<Vec<String>> {
+            Ok(r.get::<_, String>(i)?.split(',').filter(|t| !t.is_empty()).map(String::from).collect())
+        };
         Ok(Task {
+            color: r.get(15)?,
+            finish_at: r.get(16)?,
+            dev_estimate: r.get(17)?,
+            boss_estimate: r.get(18)?,
+            customer_pic: list(19)?,
+            requested_at: r.get(20)?,
+            issue_types: list(21)?,
+            developers: list(22)?,
+            reporters: list(23)?,
             id: r.get(0)?,
             project: r.get(1)?,
             title: r.get(2)?,
@@ -1078,12 +1226,34 @@ impl Store {
         let description = patch.description.as_deref().unwrap_or("").trim();
         let tags = clean_tags(patch.tags.as_deref().unwrap_or("")).join(",");
         let priority = patch.priority.as_deref().map(clean_priority).transpose()?.flatten();
+        let extra = self.check_extra(&patch.extra)?;
         let id = self.write(|c| {
             let position = Self::end_of_column(c, status, 0)?;
+            // The extra fields go in the same statement, so a new task makes one event.
+            let (mut columns, mut marks) = (String::new(), String::new());
+            let mut values: Vec<Value> = vec![
+                project_id.into(),
+                title.clone().into(),
+                description.to_string().into(),
+                status.to_string().into(),
+                position.into(),
+                tags.clone().into(),
+                patch.human.unwrap_or(false).into(),
+                priority.into(),
+            ];
+            for (column, value) in EXTRA_COLUMNS.iter().zip(&extra) {
+                if let Some(value) = value {
+                    values.push(value.clone().into());
+                    columns.push_str(&format!(", {column}"));
+                    marks.push_str(&format!(", ?{}", values.len()));
+                }
+            }
             c.execute(
-                "INSERT INTO tasks (project_id, title, description, status, position, tags, human, priority) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![project_id, title, description, status, position, tags, patch.human.unwrap_or(false), priority],
+                &format!(
+                    "INSERT INTO tasks (project_id, title, description, status, position, tags, human, priority{columns}) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8{marks})"
+                ),
+                rusqlite::params_from_iter(values),
             )?;
             let id = c.last_insert_rowid();
             if let Some(keys) = &patch.waits_on {
@@ -1167,7 +1337,128 @@ impl Store {
         }
         let tags = patch.tags.as_deref().map(|t| clean_tags(t).join(","));
         let priority = patch.priority.as_deref().map(clean_priority).transpose()?;
-        Ok(Edit { patch, title, url, tags, priority })
+        let extra = self.check_extra(&patch.extra)?;
+        Ok(Edit { patch, title, url, tags, priority, extra })
+    }
+
+    /// The issue types to pick from, as Settings lists them.
+    pub fn issue_types(&self) -> Result<Vec<String>> {
+        let saved: Option<String> =
+            self.conn.query_row("SELECT value FROM meta WHERE key = 'issue_types'", [], |r| r.get(0)).optional()?;
+        Ok(clean_tags(saved.as_deref().unwrap_or(DEFAULT_ISSUE_TYPES)))
+    }
+
+    pub fn set_issue_types(&self, types: &str) -> Result<()> {
+        let types = clean_tags(types);
+        self.set_meta("issue_types", &types.join(","))
+    }
+
+    /// The extra fields each card shows: `board` for the columns, `list` for the list.
+    pub fn card_fields(&self) -> Result<HashMap<String, Vec<String>>> {
+        let mut fields = HashMap::new();
+        for view in ["board", "list"] {
+            let saved: Option<String> = self
+                .conn
+                .query_row("SELECT value FROM meta WHERE key = ?1", [format!("card_fields_{view}")], |r| r.get(0))
+                .optional()?;
+            // Until Settings says otherwise, the list shows them all and the board the few that fit.
+            let default = if view == "list" { CARD_FIELDS.join(",") } else { "issue_types,developers,finish_at".into() };
+            let shown = saved.unwrap_or(default);
+            let shown: Vec<String> =
+                CARD_FIELDS.iter().filter(|f| shown.split(',').any(|s| s == **f)).map(|f| f.to_string()).collect();
+            fields.insert(view.to_string(), shown);
+        }
+        Ok(fields)
+    }
+
+    pub fn set_card_field(&self, view: &str, field: &str, shown: bool) -> Result<()> {
+        if view != "board" && view != "list" {
+            return Err(Error::Invalid(format!("unknown view {view:?}; use board or list")));
+        }
+        if !CARD_FIELDS.contains(&field) {
+            return Err(Error::Invalid(format!("unknown field {field:?}; use one of: {}", CARD_FIELDS.join(", "))));
+        }
+        let mut fields = self.card_fields()?.remove(view).unwrap_or_default();
+        fields.retain(|f| f != field);
+        if shown {
+            fields.push(field.to_string());
+        }
+        self.set_meta(&format!("card_fields_{view}"), &fields.join(","))
+    }
+
+    /// Saves a setting, and tells other open boards to redraw.
+    fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        self.write(|c| {
+            c.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [key, value],
+            )?;
+            c.execute("UPDATE meta SET value = value + 1 WHERE key = 'changes'", [])?;
+            Ok(())
+        })
+    }
+
+    /// Checks and cleans the extra fields, in the order of `EXTRA_COLUMNS`.
+    fn check_extra(&self, extra: &ExtraPatch) -> Result<CleanExtra> {
+        let color = extra
+            .color
+            .as_deref()
+            .map(|c| {
+                let c = c.trim().to_ascii_lowercase();
+                if c.is_empty() || TASK_COLORS.contains(&c.as_str()) {
+                    Ok(c)
+                } else {
+                    Err(Error::Invalid(format!("unknown color {c:?}; use one of: {}", TASK_COLORS.join(", "))))
+                }
+            })
+            .transpose()?;
+        let finish_at = extra.finish_at.as_deref().map(clean_datetime).transpose()?;
+        let requested_at = extra
+            .requested_at
+            .as_deref()
+            .map(|d| {
+                let d = d.trim();
+                if d.is_empty() || date(d).is_some() {
+                    Ok(d.to_string())
+                } else {
+                    Err(Error::Invalid(format!("requested_at {d:?} is not a date like 2026-12-31")))
+                }
+            })
+            .transpose()?;
+        let estimate = |e: &Option<String>| -> Result<Option<String>> {
+            e.as_deref()
+                .map(|e| {
+                    let e = squash(e);
+                    if e.chars().count() > 100 { Err(Error::Invalid("an estimate is 100 characters at most".into())) } else { Ok(e) }
+                })
+                .transpose()
+        };
+        let issue_types = match extra.issue_types.as_deref() {
+            Some(types) => {
+                let types = clean_tags(types);
+                let known = self.issue_types()?;
+                if let Some(unknown) = types.iter().find(|t| !known.contains(t)) {
+                    return Err(Error::Invalid(format!(
+                        "unknown issue type {unknown:?}; use one of: {} (Settings lists them)",
+                        known.join(", ")
+                    )));
+                }
+                Some(types.join(","))
+            }
+            None => None,
+        };
+        let names = |n: &Option<String>| n.as_deref().map(|n| clean_names(n).join(","));
+        Ok([
+            color,
+            finish_at,
+            estimate(&extra.dev_estimate)?,
+            estimate(&extra.boss_estimate)?,
+            names(&extra.customer_pic),
+            requested_at,
+            issue_types,
+            names(&extra.developers),
+            names(&extra.reporters),
+        ])
     }
 
     /// Runs in the caller's write, on its connection `c`: a later failure there undoes it.
@@ -1181,6 +1472,29 @@ impl Store {
         // A move ends an escalation, unless the same edit escalates again.
         let escalated = patch.escalated.or(status.map(|_| false));
         let taken_by = patch.taken_by.as_deref().map(str::trim).filter(|name| !name.is_empty());
+        // The extra fields are ?14 on, in the order of EXTRA_COLUMNS.
+        let (mut extra_set, mut extra_new, mut extra_old) = (String::new(), String::new(), String::new());
+        for (i, column) in EXTRA_COLUMNS.iter().enumerate() {
+            extra_set.push_str(&format!(", {column} = coalesce(?{}, {column})", 14 + i));
+            extra_new.push_str(&format!(", coalesce(?{}, {column})", 14 + i));
+            extra_old.push_str(&format!(", {column}"));
+        }
+        let mut values: Vec<Value> = vec![
+            edit.title.clone().into(),
+            patch.project_id.into(),
+            patch.human.into(),
+            edit.tags.clone().into(),
+            patch.description.as_deref().map(|d| d.trim().to_string()).into(),
+            id.into(),
+            edit.url.clone().into(),
+            status.map(String::from).into(),
+            position.into(),
+            escalated.into(),
+            edit.priority.is_some().into(),
+            edit.priority.flatten().into(),
+            taken_by.map(String::from).into(),
+        ];
+        values.extend(edit.extra.iter().map(|v| Value::from(v.clone())));
         // One statement, so one edit is one event: task.moved when the status changes too.
         c.execute(
             &format!(
@@ -1189,28 +1503,14 @@ impl Store {
                    description = coalesce(?5, description), url = coalesce(?7, url),
                    status = coalesce(?8, status), position = coalesce(?9, position),
                    escalated = coalesce(?10, escalated), priority = iif(?11, ?12, priority),
-                   taken_by = coalesce(?13, taken_by), updated_at = {NOW}
+                   taken_by = coalesce(?13, taken_by){extra_set}, updated_at = {NOW}
                  WHERE id = ?6 AND (coalesce(?1, title), coalesce(?2, project_id), coalesce(?3, human),
                    coalesce(?4, tags), coalesce(?5, description), coalesce(?7, url), coalesce(?8, status),
-                   coalesce(?10, escalated), iif(?11, ?12, priority), coalesce(?13, taken_by))
+                   coalesce(?10, escalated), iif(?11, ?12, priority), coalesce(?13, taken_by){extra_new})
                    -- IS NOT, as a priority or taken_by can be NULL, which <> can't tell apart.
-                   IS NOT (title, project_id, human, tags, description, url, status, escalated, priority, taken_by)"
+                   IS NOT (title, project_id, human, tags, description, url, status, escalated, priority, taken_by{extra_old})"
             ),
-            params![
-                edit.title,
-                patch.project_id,
-                patch.human,
-                edit.tags,
-                patch.description.as_deref().map(str::trim),
-                id,
-                edit.url,
-                status,
-                position,
-                escalated,
-                edit.priority.is_some(),
-                edit.priority.flatten(),
-                taken_by
-            ],
+            rusqlite::params_from_iter(values),
         )?;
         // The events trigger doesn't watch escalated: one that changes in place is written here.
         let escalation = status.is_none() && escalated.is_some_and(|e| e != current.escalated);
@@ -1261,6 +1561,21 @@ impl Store {
                     ),
                     params![tags.join(","), moved, position, id],
                 )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Marks the tasks with one color, or "" for none, in one write.
+    pub fn set_tasks_color(&self, ids: &[i64], color: &str) -> Result<()> {
+        let [color, ..] = self.check_extra(&ExtraPatch { color: Some(color.into()), ..Default::default() })?;
+        let color = color.unwrap_or_default();
+        self.write(|c| {
+            let mut update = c.prepare(&format!(
+                "UPDATE tasks SET color = ?1, updated_at = {NOW} WHERE id = ?2 AND color IS NOT ?1"
+            ))?;
+            for &id in ids {
+                update.execute(params![color, id])?;
             }
             Ok(())
         })
@@ -1514,7 +1829,11 @@ impl Store {
     }
 
     pub fn unused_images(&self, files: Vec<String>) -> Result<Vec<String>> {
-        let mut used = self.conn.prepare_cached("SELECT EXISTS (SELECT 1 FROM images WHERE file = ?1)")?;
+        // A wiki page shows an image by its file name in the text, not through `images`.
+        let mut used = self.conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM images WHERE file = ?1)
+                 OR EXISTS (SELECT 1 FROM wiki_pages WHERE instr(description, ?1) > 0)",
+        )?;
         let mut unused = Vec::new();
         for file in files {
             if !used.query_row([&file], |r| r.get::<_, bool>(0))? {
@@ -1575,7 +1894,14 @@ const IMAGE_COUNT: &str = "(SELECT count(*) FROM images WHERE task_id = t.id)";
 /// Computed, never stored: reopening a task blocks what waits on it again, with nothing to keep in step.
 const WAITING: &str = "EXISTS (SELECT 1 FROM task_waits w JOIN tasks b ON b.id = w.waits_on_id
     WHERE w.task_id = t.id AND b.status <> 'done' AND b.status <> 'closed')";
-const QUALIFIERS: [&str; 16] = [
+const QUALIFIERS: [&str; 23] = [
+    "type",
+    "developer",
+    "reporter",
+    "pic",
+    "color",
+    "finish",
+    "requested",
     "tag",
     "status",
     "project",
@@ -1633,11 +1959,10 @@ impl Filter {
         if seen("tags") {
             text.push_str(" || ' ' || t.tags");
         }
-        let mut sql = format!("has_word({text}, {n})");
-        if seen("comments") {
-            sql.push_str(&format!(" OR t.id IN (SELECT task_id FROM comments WHERE has_word(body, {n}))"));
-        }
-        format!("({sql})")
+        // The people and the issue type too. Not comments: reading every comment made each
+        // keystroke slow on a big board, and `comment:` still searches them.
+        text.push_str(" || ' ' || t.developers || ' ' || t.reporters || ' ' || t.customer_pic || ' ' || t.issue_types");
+        format!("has_word({text}, {n})")
     }
 
     /// `None` when `part` is a plain word. Empty while its value is still being typed.
@@ -1676,6 +2001,21 @@ impl Filter {
                 let level = |text: &str| priority_level(text).map(|n| n.to_string());
                 format!("coalesce({}, 0)", range_sql("t.priority", range, level)?)
             }
+            ("type", kind) => format!("has_word(',' || t.issue_types || ',', {})", self.bind(&format!(",{kind},"))),
+            ("developer", word) => format!("has_word(t.developers, {})", self.bind(word)),
+            ("reporter", word) => format!("has_word(t.reporters, {})", self.bind(word)),
+            ("pic", word) => format!("has_word(t.customer_pic, {})", self.bind(word)),
+            ("color", color) => format!("t.color = {}", self.bind(color)),
+            ("finish", range) => format!("(t.finish_at <> '' AND {})", range_sql("substr(t.finish_at, 1, 10)", range, date)?),
+            ("requested", range) => format!("(t.requested_at <> '' AND {})", range_sql("t.requested_at", range, date)?),
+            ("has" | "no", "type") => "t.issue_types <> ''".to_string(),
+            ("has" | "no", "developer") => "t.developers <> ''".to_string(),
+            ("has" | "no", "reporter") => "t.reporters <> ''".to_string(),
+            ("has" | "no", "pic") => "t.customer_pic <> ''".to_string(),
+            ("has" | "no", "color") => "t.color <> ''".to_string(),
+            ("has" | "no", "finish") => "t.finish_at <> ''".to_string(),
+            ("has" | "no", "requested") => "t.requested_at <> ''".to_string(),
+            ("has" | "no", "estimate") => "(t.dev_estimate <> '' OR t.boss_estimate <> '')".to_string(),
             ("is", "human") => "t.human".to_string(),
             ("is", "waiting") => WAITING.to_string(),
             ("is", "escalated") => "t.escalated".to_string(),
@@ -1817,6 +2157,38 @@ struct Edit<'a> {
     tags: Option<String>,
     /// Some(None) clears it.
     priority: Option<Option<i64>>,
+    extra: CleanExtra,
+}
+
+/// `YYYY-MM-DDTHH:MM`, from that, a space for the T, seconds, or a date alone (at 00:00). "" clears it.
+fn clean_datetime(text: &str) -> Result<String> {
+    let text = text.trim().replacen(' ', "T", 1);
+    if text.is_empty() {
+        return Ok(text);
+    }
+    let (day, time) = text.split_once('T').unwrap_or((&text, "00:00"));
+    let time = time.get(..5).unwrap_or(time);
+    let hhmm = time.is_ascii()
+        && time.len() == 5
+        && time.as_bytes()[2] == b':'
+        && time[..2].parse::<u8>().is_ok_and(|h| h < 24)
+        && time[3..].parse::<u8>().is_ok_and(|m| m < 60);
+    if date(day).is_none() || !hhmm {
+        return Err(Error::Invalid(format!("{text:?} is not a date and time like 2026-12-31T17:30")));
+    }
+    Ok(format!("{day}T{time}"))
+}
+
+/// People's names, comma-separated: kept as typed, but each only once, whatever its case.
+fn clean_names(input: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in input.split(',') {
+        let name = squash(name);
+        if !name.is_empty() && !names.iter().any(|n| n.to_lowercase() == name.to_lowercase()) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// A priority as typed, in a task or a query: `P1`, `p1` or `1` is 1.
@@ -1920,6 +2292,137 @@ mod tests {
 
     fn kinds(s: &Store, since: i64) -> Vec<(String, String, Option<String>, Option<String>)> {
         s.events_since(since, None, 100).unwrap().into_iter().map(|e| (e.kind, e.task, e.from, e.to)).collect()
+    }
+
+    fn extra(f: impl FnOnce(&mut ExtraPatch)) -> TaskPatch {
+        let mut patch = TaskPatch::default();
+        f(&mut patch.extra);
+        patch
+    }
+
+    #[test]
+    fn extra_fields_are_cleaned_saved_and_make_one_event() {
+        let (_dir, s) = store();
+        let p = s.create_project("api", "", None).unwrap();
+        let created = s
+            .create_task_in(
+                p.id,
+                "Timeout",
+                extra(|e| {
+                    e.issue_types = Some("Bug".into());
+                    e.developers = Some("Huy, huy , Nam".into());
+                }),
+            )
+            .unwrap();
+        assert_eq!((created.issue_types.clone(), created.developers.clone()), (vec!["bug".into()], vec!["Huy".into(), "Nam".into()]));
+        assert_eq!(kinds(&s, 0).len(), 1, "a new task with extra fields is one event");
+
+        let start = s.last_event().unwrap();
+        let t = s
+            .update_task(
+                created.id,
+                extra(|e| {
+                    e.color = Some("RED".into());
+                    e.finish_at = Some("2026-12-23 17:30".into());
+                    e.requested_at = Some("2026-12-18".into());
+                    e.dev_estimate = Some(" 2  days ".into());
+                    e.customer_pic = Some("anh Tuấn (ACB)".into());
+                    e.reporters = Some("Lan".into());
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            (t.color.as_str(), t.finish_at.as_str(), t.requested_at.as_str(), t.dev_estimate.as_str()),
+            ("red", "2026-12-23T17:30", "2026-12-18", "2 days")
+        );
+        assert_eq!((t.customer_pic.clone(), t.reporters.clone()), (vec!["anh Tuấn (ACB)".into()], vec!["Lan".into()]));
+        assert_eq!(kinds(&s, start).len(), 1, "one edit, one event");
+        // The same values again change nothing, not even updated_at.
+        let start = s.last_event().unwrap();
+        s.update_task(t.id, extra(|e| e.color = Some("red".into()))).unwrap();
+        assert!(kinds(&s, start).is_empty());
+
+        for bad in [
+            extra(|e| e.color = Some("black".into())),
+            extra(|e| e.finish_at = Some("tomorrow".into())),
+            extra(|e| e.finish_at = Some("2026-12-23T25:00".into())),
+            extra(|e| e.requested_at = Some("18/12/2026".into())),
+            extra(|e| e.issue_types = Some("bug, nonsense".into())),
+        ] {
+            assert!(s.update_task(t.id, bad).is_err());
+        }
+        // A date alone is at midnight; "" clears.
+        let t = s.update_task(t.id, extra(|e| e.finish_at = Some("2026-12-24".into()))).unwrap();
+        assert_eq!(t.finish_at, "2026-12-24T00:00");
+        let t = s.update_task(t.id, extra(|e| e.color = Some("".into()))).unwrap();
+        assert_eq!(t.color, "");
+
+        s.set_issue_types("Bug, hotfix").unwrap();
+        assert_eq!(s.issue_types().unwrap(), ["bug", "hotfix"]);
+        assert!(s.update_task(t.id, extra(|e| e.issue_types = Some("hotfix".into()))).is_ok());
+
+        s.set_tasks_color(&[t.id], "green").unwrap();
+        assert_eq!(s.get_task(t.id).unwrap().color, "green");
+        assert!(s.set_tasks_color(&[t.id], "black").is_err());
+    }
+
+    #[test]
+    fn filters_find_the_extra_fields_but_not_wiki_pages() {
+        let (_dir, s) = store();
+        let p = s.create_project("api", "", None).unwrap();
+        let a = s
+            .create_task_in(
+                p.id,
+                "Payment timeout",
+                extra(|e| {
+                    e.issue_types = Some("bug".into());
+                    e.developers = Some("Huy".into());
+                    e.customer_pic = Some("Mai".into());
+                    e.finish_at = Some("2026-12-23T17:30".into());
+                    e.color = Some("red".into());
+                }),
+            )
+            .unwrap();
+        let b = s
+            .create_task_in(
+                p.id,
+                "Export report",
+                extra(|e| {
+                    e.issue_types = Some("feature".into());
+                    e.reporters = Some("Lan".into());
+                    e.requested_at = Some("2026-11-02".into());
+                }),
+            )
+            .unwrap();
+        let wiki = s.create_wiki_category("Docs", None).unwrap();
+        s.create_wiki_page(wiki.id, "Payment huy guide", Default::default()).unwrap();
+        let ids = |q: &str| s.search(q, None).unwrap().into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids("huy"), [a.id], "a plain word finds the developer, and no wiki page");
+        assert_eq!(ids("mai"), [a.id]);
+        assert_eq!(ids("lan"), [b.id]);
+        assert_eq!(ids("type:bug"), [a.id]);
+        assert_eq!(ids("-type:bug"), [b.id]);
+        assert_eq!(ids("developer:hu"), [a.id]);
+        assert_eq!(ids("reporter:lan"), [b.id]);
+        assert_eq!(ids("pic:mai"), [a.id]);
+        assert_eq!(ids("color:red"), [a.id]);
+        assert_eq!(ids("finish:2026-12-01..2026-12-31"), [a.id]);
+        assert_eq!(ids("finish:<2027-01-01"), [a.id], "a task without one isn't before every date");
+        assert_eq!(ids("requested:>2026-11-01"), [b.id]);
+        assert_eq!(ids("has:finish"), [a.id]);
+        assert_eq!(ids("no:developer"), [b.id]);
+    }
+
+    #[test]
+    fn card_fields_have_defaults_and_change_per_view() {
+        let (_dir, s) = store();
+        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "developers", "finish_at"]);
+        assert_eq!(s.card_fields().unwrap()["list"].len(), CARD_FIELDS.len());
+        s.set_card_field("board", "developers", false).unwrap();
+        s.set_card_field("board", "reporters", true).unwrap();
+        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "reporters", "finish_at"], "in their own order");
+        assert!(s.set_card_field("board", "title", true).is_err());
+        assert!(s.set_card_field("wall", "developers", true).is_err());
     }
 
     #[test]
@@ -2784,7 +3287,8 @@ mod tests {
         assert_eq!(titles(&format!("web#{}", other.id)), ["Pricing 100%"], "by key");
         assert_eq!(titles("ui"), ["Pricing 100%"], "by tag");
         s.add_comment(old.id, "you", "Needs the new logo", &[]).unwrap();
-        assert_eq!(titles("logo login"), ["Login page copy"], "by comment, with the task's own words");
+        assert!(titles("logo login").is_empty(), "a plain word doesn't read comments");
+        assert_eq!(titles("comment:logo login"), ["Login page copy"], "comment: does");
         assert_eq!(titles("100%"), ["Pricing 100%"], "% is a plain character");
         assert!(titles("nothing-like-this").is_empty());
         assert_eq!(s.search("", Some(10)).unwrap().len(), 3, "no words: the latest changes");
@@ -2989,7 +3493,8 @@ mod tests {
         let t = s.create_task_in(api.id, "Plain title", patch).unwrap();
         s.add_comment(t.id, "you", "whisper", &[]).unwrap();
         let found = |q: &str| s.search_for_agent(q).unwrap().len();
-        assert_eq!((found("tag:secret"), found("secret"), found("comment:whisper"), found("whisper")), (1, 1, 1, 1));
+        // A plain word doesn't read comments; comment: does.
+        assert_eq!((found("tag:secret"), found("secret"), found("comment:whisper"), found("whisper")), (1, 1, 1, 0));
 
         s.set_property("tags", false).unwrap();
         s.set_property("comments", false).unwrap();

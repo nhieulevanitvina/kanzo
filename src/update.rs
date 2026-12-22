@@ -33,6 +33,15 @@ fn curl(url: &str) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+/// This fork has no release server of its own, so it neither checks for nor installs updates
+/// (the upstream ones would replace it). Setting `KANZO_RELEASES_URL` to a server with
+/// `dist-manifest.json` and `kanzo-installer.sh` turns them back on.
+pub const NO_UPDATES: &str = "This build is updated by hand: install the new package over it";
+
+pub fn enabled() -> bool {
+    std::env::var_os("KANZO_RELEASES_URL").is_some()
+}
+
 pub fn latest(now: bool) -> Option<String> {
     let mut cached = LATEST.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, version)) = &*cached
@@ -40,6 +49,9 @@ pub fn latest(now: bool) -> Option<String> {
         && at.elapsed() < CHECK_EVERY
     {
         return version.clone();
+    }
+    if !enabled() {
+        return None;
     }
     let version = match updated_by() {
         Some(_) => curl(HOMEBREW_FORMULA).and_then(|body| homebrew_version(&body)),
@@ -70,6 +82,9 @@ pub fn newer(version: &str) -> bool {
 }
 
 pub fn install() -> Result<PathBuf, String> {
+    if !enabled() {
+        return Err(NO_UPDATES.into());
+    }
     let exe = program().map_err(|e| e.to_string())?;
     let dir = install_dir(&exe)?;
     let ext = if cfg!(windows) { "ps1" } else { "sh" };

@@ -325,6 +325,50 @@ html:not([data-hide~="waiting"]) .card.waiting:not(:hover) { opacity: .6; }
 .tag.url:hover { background: var(--active); }
 .tag.url .icon svg { width: 12px; height: 12px; }
 .drop-line { height: 2px; background: var(--text); border-radius: 2px; margin: -4px 4px; }
+/* A task's marking color: its card takes a tint of it, in light and dark alike. */
+.card { position: relative; }
+.card.colored { background: color-mix(in srgb, var(--task-color) 15%, var(--card)); border-color: color-mix(in srgb, var(--task-color) 38%, transparent); }
+.card.colored:hover { background: color-mix(in srgb, var(--task-color) 22%, var(--card)); }
+.card.colored.open { background: color-mix(in srgb, var(--task-color) 30%, var(--card)); }
+.card .color-pick {
+  position: absolute; right: 6px; bottom: 6px; width: 26px; height: 26px; padding: 5px; border: 0; border-radius: 8px;
+  background: none; color: var(--faint); opacity: 0; cursor: pointer;
+}
+.card:hover .color-pick, .card .color-pick:focus-visible { opacity: 1; }
+.card .color-pick:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.card .color-pick .icon svg { width: 16px; height: 16px; }
+.card.row .color-pick { position: static; flex: none; order: 9; margin: -4px -6px -4px 0; }
+@media (hover: none) { .card .color-pick { opacity: .6; } }
+.card .tags.extra { margin-top: 6px; }
+.card:not(.row) .tags.extra { padding-right: 24px; }
+.tags.extra .tag { background: color-mix(in srgb, var(--card) 65%, transparent); box-shadow: inset 0 0 0 1px var(--border); }
+.tags.extra .tag { gap: 4px; }
+.tags.extra .tag .icon svg { width: 12px; height: 12px; opacity: .75; }
+.tags.extra .extra-finish_at { color: #2f9e44; }
+.menu .swatch.none { box-shadow: inset 0 0 0 1px var(--border); }
+.tag.type, .tags.extra .tag.type { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); box-shadow: none; }
+.tag.type-bug, .tags.extra .tag.type-bug { color: var(--danger); background: var(--danger-bg); }
+.card.row.has-extra { flex-wrap: wrap; row-gap: 2px; }
+.card.row .tags.extra { order: 10; flex: 1 0 100%; max-width: none; margin: 0 0 0 24px; flex-wrap: wrap; }
+.props > div:not(.props-sep) { display: contents; }
+.props-sep { grid-column: 1 / -1; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; font-weight: 600; color: var(--faint); }
+.color-field, .type-field { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.swatch {
+  width: 20px; height: 20px; padding: 0; border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-radius: 50%;
+  display: grid; place-items: center; flex: none; color: #fff; cursor: pointer;
+}
+.swatch .icon svg { width: 13px; height: 13px; stroke-width: 3; }
+.swatch.none, .menu .swatch.none { color: var(--text); background: var(--card) linear-gradient(135deg, transparent 44%, var(--danger) 44% 56%, transparent 56%); }
+.swatch.none[aria-pressed="true"] { background: var(--card); }
+.type-field .tag { border: 0; cursor: pointer; opacity: .5; }
+.type-field .tag.on { opacity: 1; font-weight: 600; }
+.type-field .tag:hover { opacity: .85; }
+.type-field .hint { color: var(--faint); font-size: 12px; }
+.panel .date-input { width: auto; }
+.card-fields { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+.card-fields th, .card-fields td { padding: 8px 4px; border-top: 1px solid var(--border); text-align: left; }
+.card-fields th { color: var(--faint); font-weight: 500; font-size: 12px; }
+.card-fields th + th, .card-fields td + td { width: 70px; }
 .empty {
   margin: auto; text-align: center; color: var(--muted); max-width: 380px; padding: 40px 20px;
 }
@@ -446,6 +490,82 @@ html:not([data-hide~="waiting"]) .card.waiting:not(:hover) { opacity: .6; }
 .md th, .md td { border: 1px solid var(--active); padding: 4px 10px; text-align: left; vertical-align: top; }
 .md th { background: var(--code); font-weight: 600; }
 .md a { color: var(--link); }
+.md img { max-width: 100%; border-radius: 10px; display: block; margin: 6px 0; }
+
+/* The wiki: it takes the board's place in main, its sidebar part sits under the projects. */
+body.wiki-on main > header, body.wiki-on #columns, body.wiki-on #list { display: none !important; }
+.wiki { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wiki[hidden] { display: none; }
+.wiki-head .info { align-items: center; }
+.wiki-head select.field { width: auto; height: 35px; padding: 0 28px 0 12px; border-radius: 99px; font-size: 13px; }
+.wiki-head .wiki-filter { width: 200px; height: 35px; padding: 0 14px; border-radius: 99px; font-size: 13px; }
+.wiki-head .btn { display: inline-flex; align-items: center; gap: 6px; }
+.wiki-head .btn .icon svg { width: 16px; height: 16px; }
+.wiki-head .btn:disabled { opacity: .5; cursor: default; }
+.wiki-head > .ghost { width: auto; padding: 6px; color: var(--muted); }
+.wiki-head > .ghost.danger:hover { color: var(--danger); background: var(--danger-bg); }
+.wiki-nested { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.wiki-crumbs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 18px; font-weight: 600; letter-spacing: -.01em; min-width: 0; }
+.wiki-crumbs a { color: var(--muted); text-decoration: none; }
+.wiki-crumbs a:hover { color: var(--text); }
+.wiki-crumbs .sep { color: var(--faint); font-weight: 400; }
+.wiki-crumbs .here { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.wiki-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
+.wiki-subcats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.wiki-subcat { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--border); border-radius: 12px; background: none; }
+.wiki-subcat:hover { background: var(--hover); }
+.wiki-subcat .icon svg { width: 16px; height: 16px; color: var(--muted); }
+.wiki-subcat .count { color: var(--faint); font-size: 12px; }
+.wiki-table { display: flex; flex-direction: column; gap: 2px; }
+.wiki-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 100px 60px minmax(0, 220px) 40px 110px; gap: 12px; align-items: center;
+  padding: 9px 12px; border-radius: 10px; color: inherit; text-decoration: none;
+}
+a.wiki-row:hover { background: var(--hover); }
+.wiki-row-head { color: var(--faint); font-size: 12px; padding-top: 0; padding-bottom: 4px; }
+.wiki-row-head .icon svg { width: 13px; height: 13px; }
+.wiki-row .title { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
+.wiki-row .title > span:not(.icon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wiki-row .title .icon svg { width: 16px; height: 16px; color: var(--faint); }
+.wiki-row .title .in { flex: none; color: var(--faint); font-size: 12px; font-weight: 400; }
+.wiki-row .tags { display: flex; gap: 4px; overflow: hidden; }
+.wiki-row .num, .wiki-row .when { color: var(--faint); font-size: 12px; }
+.wiki-row .prio, .wiki-page .prio { font-size: 12px; font-weight: 600; color: var(--faint); }
+.wiki-row .prio.p0 { color: var(--danger); } .wiki-row .prio.p1 { color: var(--waits); }
+.wiki-table .note { color: var(--faint); padding: 14px 12px; }
+.wiki-status { display: inline-flex; font-size: 12px; padding: 1px 9px; border-radius: 99px; background: var(--hover); color: var(--muted); text-transform: capitalize; }
+.wiki-status.review { background: color-mix(in srgb, #e8a317 18%, transparent); color: #b7791f; }
+.wiki-status.published { background: color-mix(in srgb, #2f9e44 16%, transparent); color: #2f9e44; }
+.wiki-status.archived { opacity: .7; }
+.wiki-page { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; padding-top: 4px; }
+.wiki-page .inline {
+  border: 0; background: none; padding: 6px 10px; margin: -6px -10px; border-radius: 10px;
+  width: calc(100% + 20px); resize: none; overflow: hidden; display: block;
+}
+.wiki-page .inline:hover, .wiki-page .inline:focus { background: var(--hover); }
+.wiki-page .title-input { font-size: 26px; font-weight: 650; letter-spacing: -.015em; }
+.wiki-page .desc-view { cursor: text; min-height: 60px; font-size: 15px; line-height: 1.65; }
+.wiki-page .desc-input { font-size: 14px; line-height: 1.6; min-height: 160px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.wiki-page .props select { min-width: 140px; }
+.wiki-page .props select.category { text-transform: none; }
+.nav .wiki-label { display: flex; align-items: center; justify-content: space-between; padding-right: 6px; }
+.nav .wiki-add { width: 26px; height: 26px; padding: 5px; border: 0; border-radius: 8px; background: none; color: var(--faint); }
+.nav .wiki-add:hover, .nav .wiki-add:focus-visible { background: var(--hover); color: var(--text); }
+.nav .wiki-add .icon svg { width: 16px; height: 16px; }
+.nav .wiki-item a { padding-left: calc(10px + var(--depth, 0) * 16px); gap: 6px; }
+.nav .wiki-item.renaming { padding-left: calc(10px + var(--depth, 0) * 16px + 22px); }
+.nav .wiki-item .caret { display: inline-flex; width: 18px; height: 18px; margin: 0 -2px 0 -4px; padding: 2px; border-radius: 5px; color: var(--faint); flex: none; }
+.nav .wiki-item .caret:not(.empty):hover { background: var(--active); color: var(--text); }
+.nav .wiki-item .caret .icon svg { width: 14px; height: 14px; transition: transform .12s; }
+.nav .wiki-item .caret.open .icon svg { transform: rotate(90deg); }
+.nav .wiki-item a > .icon svg { width: 16px; height: 16px; }
+.nav .wiki-drop-into a { box-shadow: inset 0 0 0 2px var(--link); }
+.nav .wiki-drop-before { box-shadow: 0 -2px 0 var(--text); }
+@media (max-width: 760px) {
+  .wiki-row { grid-template-columns: minmax(0, 1fr) 90px 70px; }
+  .wiki-row > :nth-child(3), .wiki-row > :nth-child(4), .wiki-row > :nth-child(5) { display: none; }
+  .wiki-body { padding: 0 12px 12px; }
+}
 
 .search-dialog {
   position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.45);
@@ -611,8 +731,8 @@ html:not(.ready) aside { visibility: hidden; }
     <div id="filters"></div>
     <span class="query" id="filter-box" hidden><span class="query-mirror" aria-hidden="true"><span></span></span><input type="search" id="filter" placeholder="Filter board" title="Show only the tasks that match, like tag:bug or -status:done (f)" aria-label="Filter the board" autocomplete="off" spellcheck="false"></span>
     <span id="list-tools" hidden>
-      <label class="pick"><span aria-hidden="true">Sort by</span><select class="field" id="list-sort" aria-label="Sort by"><option value="">Board order</option><option value="updated_at">Updated</option><option value="created_at">Created</option><option value="title">Title</option><option value="priority">Priority</option><option value="id">ID</option></select></label>
-      <label class="pick"><span aria-hidden="true">Group by</span><select class="field" id="list-group" aria-label="Group by"><option value="">None</option><option value="status">Status</option><option value="project">Project</option><option value="priority">Priority</option><option value="tags">Tag</option></select></label>
+      <label class="pick"><span aria-hidden="true">Sort by</span><select class="field" id="list-sort" aria-label="Sort by"><option value="">Board order</option><option value="updated_at">Updated</option><option value="created_at">Created</option><option value="title">Title</option><option value="priority">Priority</option><option value="finish_at">Finish date</option><option value="id">ID</option></select></label>
+      <label class="pick"><span aria-hidden="true">Group by</span><select class="field" id="list-group" aria-label="Group by"><option value="">None</option><option value="status">Status</option><option value="project">Project</option><option value="priority">Priority</option><option value="tags">Tag</option><option value="issue_types">Issue type</option><option value="developers">Developer</option></select></label>
     </span>
     <button class="ghost" id="view" title="Show as a list" aria-label="Show as a list" aria-pressed="false" hidden><span class="icon" data-icon="list"></span></button>
     <button class="ghost" id="human-only" title="Show only human tasks (h)" aria-label="Show only human tasks" aria-pressed="false" hidden><span class="icon" data-icon="human"></span></button>
@@ -621,6 +741,7 @@ html:not(.ready) aside { visibility: hidden; }
   </header>
   <div class="columns" id="columns"></div>
   <div class="list" id="list" hidden></div>
+  <div class="wiki" id="wiki" hidden></div>
 </main>
 
 <div class="bulk" id="bulk" hidden>
@@ -628,6 +749,7 @@ html:not(.ready) aside { visibility: hidden; }
   <select class="field" id="bulk-status" aria-label="Move to"></select>
   <input class="field" name="add_tags" placeholder="Add tags" autocomplete="off">
   <input class="field" name="remove_tags" placeholder="Remove tags" autocomplete="off">
+  <button class="ghost" id="bulk-color" title="Marking color" aria-label="Marking color"><span class="icon" data-icon="palette"></span></button>
   <button class="ghost danger" id="bulk-delete" title="Delete" aria-label="Delete"><span class="icon" data-icon="trash"></span></button>
   <button class="ghost" id="bulk-clear" title="Clear (Esc)" aria-label="Clear"><span class="icon" data-icon="close"></span></button>
 </div>
@@ -654,6 +776,16 @@ html:not(.ready) aside { visibility: hidden; }
       <div data-prop="waiting" id="p-blocks-row">Blocks <span class="links" id="p-blocks"></span></div>
       <div data-prop="created">Created <span id="p-created"></span></div>
       <div data-prop="updated">Updated <span id="p-updated"></span></div>
+      <div class="props-sep">Tracking</div>
+      <div>Color <span class="color-field" id="p-color" role="group" aria-label="Marking color"></span></div>
+      <div>Issue type <span class="type-field" id="p-issue-types" role="group" aria-label="Issue type"></span></div>
+      <div>Developer <span><input class="inline" id="p-developers" data-extra="developers" placeholder="Add people, like Huy, Nam" autocomplete="off" spellcheck="false"></span></div>
+      <div>Reporter <span><input class="inline" id="p-reporters" data-extra="reporters" placeholder="Who reported it" autocomplete="off" spellcheck="false"></span></div>
+      <div>Customer PIC <span><input class="inline" id="p-customer-pic" data-extra="customer_pic" placeholder="Who asked, on the customer's side" autocomplete="off" spellcheck="false"></span></div>
+      <div>Requested <span><input class="inline date-input" id="p-requested-at" data-extra="requested_at" type="date" aria-label="Customer request date"></span></div>
+      <div>Dev estimate <span><input class="inline" id="p-dev-estimate" data-extra="dev_estimate" placeholder="Like 3h or 2 days" autocomplete="off" spellcheck="false"></span></div>
+      <div>Boss estimate <span><input class="inline" id="p-boss-estimate" data-extra="boss_estimate" placeholder="Like 1 day" autocomplete="off" spellcheck="false"></span></div>
+      <div>Finish date <span><input class="inline date-input" id="p-finish-at" data-extra="finish_at" type="datetime-local" aria-label="Finish date"></span></div>
     </div>
     <div class="section" data-prop="description">
       <h3>Description</h3>
@@ -682,6 +814,7 @@ html:not(.ready) aside { visibility: hidden; }
     <div class="settings-body">
       <nav id="settings-nav">
         <button class="ghost" data-section="board"><span class="icon" data-icon="board"></span>Board</button>
+        <button class="ghost" data-section="fields"><span class="icon" data-icon="list"></span>Task fields</button>
         <button class="ghost" data-section="sync"><span class="icon" data-icon="sync"></span>Sync</button>
         <button class="ghost" data-section="about"><span class="icon" data-icon="info"></span>About</button>
       </nav>
@@ -714,6 +847,17 @@ html:not(.ready) aside { visibility: hidden; }
         <h3>Task properties</h3>
         <p>Turn one off to hide it on the board and leave it out of what agents get. Nothing is deleted.</p>
       </section>
+      <section class="settings-pane" data-section="fields">
+        <h3>On cards</h3>
+        <p>The fields a card shows on a line of its own, as chips without labels. The board and the list each have their own.</p>
+        <table class="card-fields">
+          <thead><tr><th>Field</th><th>Board</th><th>List</th></tr></thead>
+          <tbody id="settings-card-fields"></tbody>
+        </table>
+        <h3>Issue types</h3>
+        <p>What a task's issue type can be, comma-separated. Taking one off the list leaves it on the tasks that have it.</p>
+        <input class="field" id="settings-issue-types" placeholder="bug, feature, improvement" autocomplete="off" spellcheck="false" aria-label="Issue types">
+      </section>
       <form class="settings-pane" data-section="sync" id="sync-form">
         <h3>Sync</h3>
         <p>Keep this board the same on all your machines through a private git repo you own. Use the same repo on each machine.</p>
@@ -735,7 +879,7 @@ html:not(.ready) aside { visibility: hidden; }
         </div>
         <h3>What's new?</h3>
         <div class="md" id="whats-new"></div>
-        <div class="row"><a href="https://github.com/emanuele-em/kanzo/releases" target="_blank" rel="noopener">All releases</a></div>
+        <div class="row"><a href="https://github.com/nhieulevanitvina/kanzo/releases" target="_blank" rel="noopener">All releases</a></div>
       </section>
     </div>
   </div>
@@ -792,5 +936,6 @@ html:not(.ready) aside { visibility: hidden; }
 <div class="offline" id="offline" hidden>Board not reachable — is kanzo running?</div>
 
 <script src="app.js"></script>
+<script src="wiki.js"></script>
 </body>
 </html>

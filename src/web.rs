@@ -25,6 +25,7 @@ use crate::{sync, update};
 const INDEX: &str = include_str!("index.html");
 const IMAGE_LIMIT: usize = 25 * 1024 * 1024;
 const APP_JS: &str = include_str!("app.js");
+const WIKI_JS: &str = include_str!("wiki.js");
 const SW_JS: &str = include_str!("sw.js");
 const ZH_CN_JS: &str = include_str!("zh-cn.js");
 const LOGO: &[u8] = include_bytes!("logo.png");
@@ -207,7 +208,13 @@ fn router(home: Home, guard: Arc<Guard>, shutdown: CancellationToken, push: Arc<
         .route("/api/images/{id}", delete(delete_image))
         .route("/api/tasks/{id}/images", post(attach_image))
         .route("/api/sync", get(sync_status).post(sync_now).put(sync_repo))
-        .route("/api/settings", patch(update_settings));
+        .route("/api/settings", patch(update_settings))
+        .route("/api/wiki/categories", get(wiki_categories).post(create_wiki_category))
+        .route("/api/wiki/categories/{id}", patch(update_wiki_category).delete(delete_wiki_category))
+        .route("/api/wiki/pages", get(wiki_pages).post(create_wiki_page))
+        .route("/api/wiki/pages/{id}", get(get_wiki_page).patch(update_wiki_page).delete(delete_wiki_page))
+        .route("/api/wiki/pages/{id}/comments", post(add_wiki_comment))
+        .route("/api/wiki/comments/{id}", delete(delete_wiki_comment));
     // This computer's browsers, wherever its page shows: it pushes what the board it follows escalates.
     let notifications = Router::new()
         .route("/api/push", get(push_key).post(push_add).delete(push_remove))
@@ -217,6 +224,7 @@ fn router(home: Home, guard: Arc<Guard>, shutdown: CancellationToken, push: Arc<
     Router::new()
         .route("/", get(|| async { Html(INDEX) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
+        .route("/wiki.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], WIKI_JS) }))
         .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SW_JS) }))
         .route(
             "/i18n/zh-cn.js",
@@ -632,11 +640,14 @@ struct BoardQuery {
 
 #[derive(Serialize)]
 struct Board {
+    /// The extra fields cards show, for `board` and `list`.
+    card_fields: std::collections::HashMap<String, Vec<String>>,
     changes: String,
     closed_hidden: usize,
     done_hidden: usize,
     events_kept: i64,
     hidden_properties: Vec<String>,
+    issue_types: Vec<String>,
     projects: Vec<store::Project>,
     statuses: Vec<String>,
     tasks: Vec<store::Task>,
@@ -657,11 +668,13 @@ async fn board(State(home): Shared, Query(q): Query<BoardQuery>) -> Response {
             tasks.retain(|t| found.contains(&t.id));
         }
         Ok(Board {
+            card_fields: s.card_fields()?,
             changes: change_token(h, s)?,
             closed_hidden,
             done_hidden,
             events_kept: s.events_kept()?,
             hidden_properties: s.hidden_properties()?,
+            issue_types: s.issue_types()?,
             projects: s.list_projects()?,
             statuses: s.statuses().to_vec(),
             tasks,
@@ -773,6 +786,8 @@ enum Settings {
     Closed { closed: bool },
     Property { property: String, visible: bool },
     EventsKept { events_kept: i64 },
+    IssueTypes { issue_types: String },
+    CardField { view: String, field: String, shown: bool },
 }
 
 async fn update_settings(State(home): Shared, Json(r): Json<Settings>) -> Response {
@@ -781,6 +796,8 @@ async fn update_settings(State(home): Shared, Json(r): Json<Settings>) -> Respon
         Settings::Closed { closed } => s.set_column(store::CLOSED, closed),
         Settings::Property { property, visible } => s.set_property(&property, visible),
         Settings::EventsKept { events_kept } => s.set_events_kept(events_kept),
+        Settings::IssueTypes { issue_types } => s.set_issue_types(&issue_types),
+        Settings::CardField { view, field, shown } => s.set_card_field(&view, &field, shown),
     })
     .await
 }
@@ -818,6 +835,15 @@ struct Patch {
     priority: Option<String>,
     url: Option<String>,
     waits_on: Option<String>,
+    color: Option<String>,
+    finish_at: Option<String>,
+    dev_estimate: Option<String>,
+    boss_estimate: Option<String>,
+    customer_pic: Option<String>,
+    requested_at: Option<String>,
+    issue_types: Option<String>,
+    developers: Option<String>,
+    reporters: Option<String>,
 }
 
 async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Patch>) -> Response {
@@ -837,6 +863,17 @@ async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Pat
                 waits_on: p.waits_on,
                 escalated: None,
                 taken_by: None,
+                extra: store::ExtraPatch {
+                    color: p.color,
+                    finish_at: p.finish_at,
+                    dev_estimate: p.dev_estimate,
+                    boss_estimate: p.boss_estimate,
+                    customer_pic: p.customer_pic,
+                    requested_at: p.requested_at,
+                    issue_types: p.issue_types,
+                    developers: p.developers,
+                    reporters: p.reporters,
+                },
             },
         )
     })
@@ -878,17 +915,136 @@ struct Bulk {
     remove_tags: String,
     #[serde(default)]
     delete: bool,
+    /// Marks them all with one color; "" takes it off.
+    color: Option<String>,
 }
 
 async fn bulk_tasks(State(home): Shared, Json(b): Json<Bulk>) -> Response {
     with_store(home, move |h, s| {
         if b.delete {
             h.deleting_images(s, ImagesOf::Tasks(b.ids.clone()), || s.delete_tasks(&b.ids))
+        } else if let Some(color) = &b.color {
+            s.set_tasks_color(&b.ids, color)
         } else {
             s.update_tasks(&b.ids, b.status.as_deref(), &b.add_tags, &b.remove_tags)
         }
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct NewWikiCategory {
+    name: String,
+    parent_id: Option<i64>,
+}
+
+async fn wiki_categories(State(home): Shared) -> Response {
+    with_store(home, move |_, s| s.list_wiki_categories()).await
+}
+
+async fn create_wiki_category(State(home): Shared, Json(c): Json<NewWikiCategory>) -> Response {
+    with_store(home, move |_, s| s.create_wiki_category(&c.name, c.parent_id)).await
+}
+
+/// `parent_id` with `move`: null for the top. `before` is the sibling it goes before, or last.
+#[derive(Deserialize)]
+struct WikiCategoryPatch {
+    name: Option<String>,
+    #[serde(default, rename = "move")]
+    moved: bool,
+    parent_id: Option<i64>,
+    before: Option<i64>,
+}
+
+async fn update_wiki_category(
+    State(home): Shared,
+    Path(id): Path<i64>,
+    Json(p): Json<WikiCategoryPatch>,
+) -> Response {
+    with_store(home, move |_, s| {
+        if let Some(name) = &p.name {
+            s.rename_wiki_category(id, name)?;
+        }
+        if p.moved {
+            s.move_wiki_category(id, p.parent_id, p.before)?;
+        }
+        s.get_wiki_category(id)
+    })
+    .await
+}
+
+async fn delete_wiki_category(State(home): Shared, Path(id): Path<i64>) -> Response {
+    with_store(home, move |_, s| s.delete_wiki_category(id)).await
+}
+
+#[derive(Deserialize)]
+struct WikiPagesQuery {
+    category: Option<i64>,
+    #[serde(default)]
+    nested: bool,
+}
+
+async fn wiki_pages(State(home): Shared, Query(q): Query<WikiPagesQuery>) -> Response {
+    with_store(home, move |_, s| s.list_wiki_pages(q.category, q.nested)).await
+}
+
+#[derive(Deserialize)]
+struct WikiPageFields {
+    title: Option<String>,
+    description: Option<String>,
+    tags: Option<String>,
+    status: Option<String>,
+    priority: Option<String>,
+    category_id: Option<i64>,
+}
+
+impl WikiPageFields {
+    fn patch(self) -> store::wiki::WikiPagePatch {
+        store::wiki::WikiPagePatch {
+            title: self.title,
+            description: self.description,
+            tags: self.tags,
+            status: self.status,
+            priority: self.priority,
+            category_id: self.category_id,
+        }
+    }
+}
+
+async fn create_wiki_page(State(home): Shared, Json(p): Json<WikiPageFields>) -> Response {
+    with_store(home, move |_, s| {
+        let category = p.category_id.ok_or_else(|| Error::Invalid("a wiki page needs a category_id".into()))?;
+        let title = p.title.clone().unwrap_or_default();
+        s.create_wiki_page(category, &title, WikiPageFields { title: None, ..p }.patch())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct WikiPageReply {
+    page: store::wiki::WikiPage,
+    comments: Vec<store::wiki::WikiComment>,
+}
+
+async fn get_wiki_page(State(home): Shared, Path(id): Path<i64>) -> Response {
+    with_store(home, move |_, s| Ok(WikiPageReply { page: s.get_wiki_page(id)?, comments: s.list_wiki_comments(id)? }))
+        .await
+}
+
+async fn update_wiki_page(State(home): Shared, Path(id): Path<i64>, Json(p): Json<WikiPageFields>) -> Response {
+    with_store(home, move |_, s| s.update_wiki_page(id, p.patch())).await
+}
+
+async fn delete_wiki_page(State(home): Shared, Path(id): Path<i64>) -> Response {
+    with_store(home, move |_, s| s.delete_wiki_page(id)).await
+}
+
+async fn add_wiki_comment(State(home): Shared, Path(id): Path<i64>, Json(c): Json<NewComment>) -> Response {
+    with_store(home, move |_, s| s.add_wiki_comment(id, "me", &c.body)).await
+}
+
+async fn delete_wiki_comment(State(home): Shared, Path(id): Path<i64>) -> Response {
+    with_store(home, move |_, s| s.delete_wiki_comment(id).map(|()| json!({}))).await
 }
 
 #[derive(Deserialize)]
@@ -1059,7 +1215,7 @@ async fn update_status(Query(q): Query<UpdateQuery>) -> Response {
     let latest = blocking(move || update::latest(now)).await.ok().flatten();
     let available = latest.clone().filter(|v| update::newer(v));
     let command = update::updated_by();
-    Json(json!({ "current": update::CURRENT, "latest": latest, "available": available, "command": command }))
+    Json(json!({ "current": update::CURRENT, "latest": latest, "available": available, "command": command, "disabled": !update::enabled() }))
         .into_response()
 }
 

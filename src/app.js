@@ -183,6 +183,14 @@ const ICONS = {
   archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
   restore: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/>',
   share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+  palette: '<circle cx="13.5" cy="6.5" r="1"/><circle cx="17.5" cy="10.5" r="1"/><circle cx="8.5" cy="7.5" r="1"/><circle cx="6.5" cy="12.5" r="1"/><path d="M12 2a10 10 0 0 0 0 20 2 2 0 0 0 2-2v-.5a2 2 0 0 1 2-2h1.5A4.5 4.5 0 0 0 22 13 10 10 0 0 0 12 2z"/>',
+  book: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
+  page: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  finish: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
 };
 
 function icon(name, color) {
@@ -310,6 +318,8 @@ function inline(s) {
   s = s
     .replace(/\u0000/g, "")
     .replace(/`([^`]+)`/g, (_, code) => keep(`<code>${code}</code>`))
+    // Only an image Kanzo saved, as a wiki page pastes one: nothing from elsewhere loads.
+    .replace(/!\[([^\]]*)\]\((images\/[0-9a-f]{16}\.(?:png|jpg|gif|webp))\)/g, (_, alt, src) => keep(`<img src="./${src}" alt="${alt}" loading="lazy">`))
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:|file:\/\/\/)[^\s)\u0000]+)\)/g, (_, text, url) => link(url, emphasis(text)))
     .replace(/(^|[\s(]|<br>)(https?:\/\/[^\s)<\u0000]*[^\s)<\u0000.,;:!?])/g, (_, before, url) => before + link(url, url));
   const restore = (html) => html.replace(/\u0000(\d+)\u0000/g, (_, i) => restore(saved[i]));
@@ -416,6 +426,8 @@ async function loadBoard() {
     $("#offline").hidden = true;
     render();
     offerNotifications();
+    // Every change reloads the board; the wiki, on this computer's board, follows along.
+    if (typeof wikiChanged === "function") wikiChanged();
   } catch (e) {
     if (request !== boardRequest) return;
     if (state.project !== "all" && /no project/.test(e.message)) {
@@ -428,6 +440,8 @@ async function loadBoard() {
 
 // The shared board's projects start with @, as its slugs can be this computer's too.
 function updateHash() {
+  // The wiki keeps its own address while it is on screen.
+  if (typeof wiki !== "undefined" && wiki.on) return;
   const hash = "#" + (state.on === "shared" ? "@" : "") + state.project + (state.task ? "/" + state.task : "");
   if (location.hash !== hash) history.replaceState(null, "", hash);
 }
@@ -441,6 +455,8 @@ function readHash() {
 }
 
 function setProject(slug, board = state.on) {
+  // Going to a project leaves the wiki.
+  if (typeof leaveWiki === "function") leaveWiki();
   if (board === "shared" && !state.joined) board = "local";
   if (board !== state.on) {
     if (state.task) closeTask();
@@ -487,11 +503,14 @@ function render() {
 function renderNav() {
   // Redrawing would take the field away from someone renaming a project.
   if (renaming && document.contains(renaming.input)) return;
+  // Or naming a wiki category.
+  if (typeof wikiNavBusy === "function" && wikiNavBusy()) return;
+  const wikiNodes = typeof wikiNav === "function" ? wikiNav() : [];
   // Nor while dragging a project: it would cancel the drag.
   if (movingProject) return;
   const link = (board, slug, name, count, glyph) =>
     el("a", { href: "#" + (board === "shared" ? "@" : "") + slug, title: name, draggable: "false",
-              class: state.on === board && state.project === slug ? "active" : null,
+              class: state.on === board && state.project === slug && !(typeof wiki !== "undefined" && wiki.on) ? "active" : null,
               onclick: (e) => { e.preventDefault(); setProject(slug, board); } },
       glyph,
       el("span", { class: "name" }, name),
@@ -523,6 +542,7 @@ function renderNav() {
       all("local", projects),
       ...(projects.some((p) => !outOfSight(p)) ? [el("div", { class: "label" }, tr("Projects"))] : []),
       ...list("local", projects),
+      ...wikiNodes,
     );
     return;
   }
@@ -532,6 +552,7 @@ function renderNav() {
     el("div", { class: "label board-label", title: tr("This computer") }, icon("laptop"), el("span", { class: "board-name" }, tr("This computer"))),
     all("local", local),
     ...list("local", local),
+    ...wikiNodes,
     el("div", { class: "board-sep" }),
     el("div", { class: "label board-label", title: tr("Shared by {0}", host) }, icon("share"),
       el("span", { class: "board-name" }, tr("Shared · {0}", host)),
@@ -699,10 +720,10 @@ function closeMenu() {
 
 // A click on a menu's own button is left to toggle it.
 document.addEventListener("mousedown", (e) => {
-  if (!e.target.closest(".menu, .nav .more, #settings, #network, #network-menu, .project-pick")) closeMenu();
+  if (!e.target.closest(".menu, .nav .more, #settings, #network, #network-menu, .project-pick, .color-pick, #bulk-color, .wiki-more")) closeMenu();
 });
 document.addEventListener("mousedown", (e) => {
-  if (state.task && e.button === 0 && !e.target.closest("#panel, .card, .menu, .search-dialog")) closeTask();
+  if (state.task && e.button === 0 && !e.target.closest("#panel, .card, .menu, .search-dialog, .color-pick")) closeTask();
 });
 window.addEventListener("resize", closeMenu);
 window.addEventListener("blur", closeMenu);
@@ -849,20 +870,25 @@ function renderList(tasks, all, more) {
   const by = $("#list-sort").value, group = $("#list-group").value;
   // Tasks without a priority last, as when grouped; a tie keeps board order, since sort is stable.
   const rank = (t) => t.priority ?? 4;
+  // Finish date soonest first, tasks without one last.
   const sorted = !by ? tasks : [...tasks].sort((a, b) =>
-    by === "id" ? a.id - b.id : by === "title" ? a.title.localeCompare(b.title) : by === "priority" ? rank(a) - rank(b) : b[by].localeCompare(a[by]));
+    by === "id" ? a.id - b.id : by === "title" ? a.title.localeCompare(b.title) : by === "priority" ? rank(a) - rank(b)
+    : by === "finish_at" ? !a.finish_at - !b.finish_at || (a.finish_at || "").localeCompare(b.finish_at || "") : b[by].localeCompare(a[by]));
   const firstGroups = group === "status" ? statuses : group === "project" ? projects.map((p) => p.slug) : group === "priority" ? ["P0", "P1", "P2", "P3", ""] : [];
   const groups = new Map(firstGroups.map((g) => [g, []]));
   const groupOf = (t) => group === "priority" ? priorityLabel(t) : group ? t[group] : "";
+  // A task is in each group of a list it has, like each of its tags.
+  const lists = ["tags", "issue_types", "developers"];
   for (const t of sorted) {
-    for (const g of group === "tags" ? (t.tags.length ? t.tags : [""]) : [groupOf(t)]) {
+    for (const g of lists.includes(group) ? (t[group]?.length ? t[group] : [""]) : [groupOf(t)]) {
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(t);
     }
   }
-  const names = group === "tags" ? [...groups.keys()].sort((a, b) => !a - !b || a.localeCompare(b)) : [...groups.keys()];
+  const names = lists.includes(group) ? [...groups.keys()].sort((a, b) => !a - !b || a.localeCompare(b)) : [...groups.keys()];
+  const none = { priority: tr("No priority"), tags: "No tag", issue_types: tr("No issue type"), developers: tr("No developer") };
   $("#list").replaceChildren(...names.flatMap((g) => !groups.get(g).length ? [] : [
-    group ? el("h2", { style: group === "status" ? "text-transform:capitalize" : null }, g || (group === "priority" ? tr("No priority") : "No tag"), el("span", { class: "count" }, String(groups.get(g).length))) : null,
+    group ? el("h2", { style: group === "status" ? "text-transform:capitalize" : null }, g || none[group] || "", el("span", { class: "count" }, String(groups.get(g).length))) : null,
     ...groups.get(g).map((t) => card(t, all, true)),
   ]).filter(Boolean), ...more);
 }
@@ -979,10 +1005,12 @@ const inRange = (side) => (v) => {
   const ends = v.split("..");
   return ends.length > 1 ? ends.length === 2 && ends.every(side) : side(v.replace(/^(>=|<=|>|<)/, ""));
 };
-const isField = (v) => ["description", "priority", "tags", "url", "comments", "images"].includes(v);
+const isField = (v) => ["description", "priority", "tags", "url", "comments", "images", "type", "developer", "reporter", "pic", "color", "finish", "requested", "estimate"].includes(v);
 const isPriority = (v) => /^p?[0-3]$/.test(v);
 // What the server takes as each qualifier's value: anything else makes it a plain word.
 const QUALIFIERS = new Map([
+  ["type", anyText], ["developer", anyText], ["reporter", anyText], ["pic", anyText], ["color", anyText],
+  ["finish", inRange(isDate)], ["requested", inRange(isDate)],
   ["tag", anyText], ["status", anyText], ["project", anyText], ["title", anyText], ["description", anyText],
   ["url", anyText], ["comment", anyText], ["id", inRange(isNumber)], ["comments", inRange(isNumber)],
   ["images", inRange(isNumber)], ["created", inRange(isDate)], ["updated", inRange(isDate)], ["priority", inRange(isPriority)],
@@ -1057,6 +1085,75 @@ function summary(t, ...extra) {
 // "P1", or "" for a task without a priority.
 function priorityLabel(t) {
   return t.priority == null ? "" : `P${t.priority}`;
+}
+
+// A task's marking color, the background of its card; the server takes these names.
+const TASK_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
+
+// The extra fields, in the order Settings and cards show them.
+const EXTRA_FIELDS = [
+  ["issue_types", "Issue type"], ["developers", "Developer"], ["reporters", "Reporter"], ["customer_pic", "Customer PIC"],
+  ["requested_at", "Customer request date"], ["dev_estimate", "Dev estimate"], ["boss_estimate", "Boss estimate"],
+  ["finish_at", "Finish date"],
+];
+
+// 2026-12-23 as 23/12, with the year only when it isn't this one; with a time, 23/12 17:30.
+function shortDate(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/.exec(text || "");
+  if (!m) return text || "";
+  const year = Number(m[1]) === new Date().getFullYear() ? "" : `/${m[1]}`;
+  return `${m[3]}/${m[2]}${year}${m[4] ? ` ${m[4]}` : ""}`;
+}
+
+// One line of chips, no labels: the field shows in each chip's tooltip, and a small mark tells
+// people and dates apart. Only the fields Settings picks for this view, and only when set.
+function extraLine(t, view) {
+  const fields = state.board?.card_fields?.[view] || [];
+  const chips = [];
+  const chip = (field, text, mark, cls = "") => chips.push(el("span", { class: `tag extra-${field} ${cls}`.trim(), title: tr(EXTRA_FIELDS.find(([f]) => f === field)[1]) },
+    mark ? icon(mark) : null, text));
+  for (const field of fields) {
+    const value = t[field];
+    if (!value || (Array.isArray(value) && !value.length)) continue;
+    if (field === "issue_types") value.forEach((v) => chip(field, v, null, `type type-${v.replace(/[^a-z0-9-]/g, "")}`));
+    else if (field === "developers") value.forEach((v) => chip(field, v, "human"));
+    else if (field === "reporters") value.forEach((v) => chip(field, v, "rename"));
+    else if (field === "customer_pic") value.forEach((v) => chip(field, v, "building"));
+    else if (field === "requested_at") chip(field, shortDate(value), "calendar");
+    else if (field === "dev_estimate") chip(field, value, "clock");
+    else if (field === "boss_estimate") chip(field, value, "waits");
+    else if (field === "finish_at") chip(field, shortDate(value), "finish");
+  }
+  return chips.length ? el("span", { class: "tags extra" }, chips) : null;
+}
+
+// The palette, from a card's button or the bulk bar. "" takes the color off.
+function toggleColorMenu(t, button) {
+  if (!toggleMenu(`$color-${t ? t.id : "bulk"}`)) return;
+  const current = t ? t.color || "" : null;
+  const pick = async (color) => {
+    closeMenu();
+    try {
+      if (t) await api("PATCH", `/tasks/${t.id}`, { color });
+      else await api("POST", "/tasks/bulk", { ids: [...state.selected], color });
+    } catch (err) { toast(err.message); }
+    await loadBoard();
+    if (state.task) refreshTask();
+  };
+  const menu = el("div", { class: "menu color-menu", role: "menu", tabindex: "-1" },
+    el("div", { class: "label" }, tr("Marking color")),
+    el("div", { class: "swatches" },
+      el("button", { class: "swatch none", title: tr("No color"), "aria-label": tr("No color"), "aria-pressed": String(current === ""), onclick: () => pick("") },
+        current === "" ? icon("check") : null),
+      ...TASK_COLORS.map((name) => el("button", { class: "swatch", style: `background:${PROJECT_COLORS[name]}`, title: tr(name), "aria-label": tr(name),
+                                                  "aria-pressed": String(current === name), onclick: () => pick(name) },
+        current === name ? icon("check") : null))));
+  document.body.append(menu);
+  const r = button.getBoundingClientRect();
+  const below = r.bottom + 4 + menu.offsetHeight <= innerHeight;
+  menu.style.top = `${below ? r.bottom + 4 : r.top - 4 - menu.offsetHeight}px`;
+  menu.style.left = `${Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.focus();
 }
 
 // Only on cards: search rows are buttons, and a link can't sit inside one.
@@ -1211,7 +1308,10 @@ function card(t, showProject, row) {
     ? el("span", { class: "escalated-mark", title: tr("An agent asks you to look; moving the task clears it") },
         icon("flag"), tr("Escalated"))
     : null;
-  const node = el("div", { class: "card" + (row ? " row" : "") + (state.task === t.id ? " open" : "") + (t.waiting_on ? " waiting" : "") + (t.escalated ? " escalated" : "") + (state.selected.has(t.id) ? " selected" : ""),
+  const colored = PROJECT_COLORS[t.color] && TASK_COLORS.includes(t.color);
+  const extra = extraLine(t, row ? "list" : "board");
+  const node = el("div", { class: "card" + (row ? " row" : "") + (state.task === t.id ? " open" : "") + (t.waiting_on ? " waiting" : "") + (t.escalated ? " escalated" : "") + (state.selected.has(t.id) ? " selected" : "") + (colored ? " colored" : "") + (extra ? " has-extra" : ""),
+                           style: colored ? `--task-color:${PROJECT_COLORS[t.color]}` : null,
                            draggable: row ? null : "true", "data-id": t.id,
                            onclick: (e) => { if (e.metaKey || e.ctrlKey) toggleSelected(t.id); else openTask(t.id); } },
     row ? statusIcon(t.status) : null,
@@ -1224,7 +1324,10 @@ function card(t, showProject, row) {
       el("span", { class: "num", title: tr("Copy {0}", key(t)), onclick: (e) => { e.stopPropagation(); copyKey(key(t)); } },
         showProject ? el("span", { class: "dot", style: `background:${projectColor(t.project)}` }) : null, `#${t.id}`)),
     row ? null : escalated,
-    ...summary(t, takenChip(t), waitChip(t), urlChip(t)).slice(row ? 1 : 0));
+    ...summary(t, takenChip(t), waitChip(t), urlChip(t)).slice(row ? 1 : 0),
+    extra,
+    el("button", { type: "button", class: "color-pick", title: tr("Marking color"), "aria-label": tr("Marking color"), draggable: "false",
+                   onclick: (e) => { e.stopPropagation(); toggleColorMenu(t, e.currentTarget); } }, icon("palette")));
   node.addEventListener("dragstart", (e) => {
     state.dragging = t.id;
     e.dataTransfer.effectAllowed = "move";
@@ -1481,6 +1584,7 @@ async function refreshTask() {
   status.value = task.status;
   $("#p-human").checked = task.human;
   $("#p-priority").value = priorityLabel(task);
+  renderExtraFields(task);
   $("#p-waits-links").replaceChildren(...waits_on.map(taskLink));
   $("#p-blocks").replaceChildren(...blocks.map(taskLink));
   $("#p-blocks-row").hidden = !blocks.length;
@@ -1760,6 +1864,65 @@ $("#p-tags").addEventListener("blur", (e) => {
   else e.target.value = panelTask.tags.join(", ");
 });
 
+// The extra fields' value as the panel's inputs hold it: lists comma-separated.
+const extraText = (task, field) => Array.isArray(task[field]) ? task[field].join(", ") : task[field] || "";
+
+function renderExtraFields(task) {
+  for (const input of panel.querySelectorAll("[data-extra]")) {
+    if (document.activeElement !== input) input.value = extraText(task, input.dataset.extra);
+  }
+  // Swatches and issue types are buttons, redrawn in place.
+  const current = task.color || "";
+  $("#p-color").replaceChildren(
+    el("button", { type: "button", class: "swatch none", title: tr("No color"), "aria-label": tr("No color"), "aria-pressed": String(!current),
+                   onclick: () => patchTask({ color: "" }) }, !current ? icon("check") : null),
+    ...TASK_COLORS.map((name) => el("button", { type: "button", class: "swatch", style: `background:${PROJECT_COLORS[name]}`, title: tr(name), "aria-label": tr(name),
+                                                "aria-pressed": String(current === name), onclick: () => patchTask({ color: name }) },
+      current === name ? icon("check") : null)));
+  const known = state.board?.issue_types || [];
+  // One set on the task but taken off the list stays, so it can be taken off the task too.
+  const types = [...known, ...(task.issue_types || []).filter((t) => !known.includes(t))];
+  $("#p-issue-types").replaceChildren(...types.map((type) => {
+    const on = (task.issue_types || []).includes(type);
+    return el("button", { type: "button", class: `tag type type-${type.replace(/[^a-z0-9-]/g, "")}` + (on ? " on" : ""), "aria-pressed": String(on),
+                          onclick: () => {
+                            const now = task.issue_types || [];
+                            patchTask({ issue_types: (on ? now.filter((t) => t !== type) : [...now, type]).join(",") });
+                          } }, type);
+  }), ...(types.length ? [] : [el("span", { class: "hint" }, tr("Add issue types in Settings"))]));
+}
+
+for (const input of panel.querySelectorAll("[data-extra]")) {
+  const field = input.dataset.extra;
+  const many = ["developers", "reporters", "customer_pic"].includes(field);
+  // Each name once, as first typed, whatever its case: as the server keeps it.
+  const clean = (v) => {
+    if (!many) return v.trim();
+    const names = new Map();
+    for (const n of v.split(",").map((n) => n.trim().replace(/\s+/g, " ")).filter(Boolean)) {
+      if (!names.has(n.toLowerCase())) names.set(n.toLowerCase(), n);
+    }
+    return [...names.values()].join(", ");
+  };
+  const save = () => {
+    if (!panelTask) return;
+    const value = clean(input.value);
+    // datetime-local may say 17:30:00; the task keeps minutes.
+    const saved = extraText(panelTask, field);
+    if (value.slice(0, 16) !== saved.slice(0, 16)) patchTask({ [field]: value });
+    else input.value = saved;
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); input.blur(); }
+    else if (e.key === "Escape") cancelField(e, panelTask ? extraText(panelTask, field) : "");
+  });
+  input.addEventListener("blur", save);
+  // A date picker's pick is a change, without leaving the field.
+  if (input.type === "date" || input.type === "datetime-local") input.addEventListener("change", () => { if (document.activeElement !== input) save(); });
+}
+
+$("#bulk-color").addEventListener("click", (e) => toggleColorMenu(null, e.currentTarget));
+
 $("#p-url").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); e.target.blur(); }
   else if (e.key === "Escape") cancelField(e, panelTask ? panelTask.url || "" : "");
@@ -1922,7 +2085,8 @@ function select(i) {
 
 function pick(t) {
   closeSearch();
-  if (state.project !== "all" && state.project !== t.project) setProject(t.project);
+  if (typeof wiki !== "undefined" && wiki.on) setProject(state.project === "all" ? "all" : t.project);
+  else if (state.project !== "all" && state.project !== t.project) setProject(t.project);
   openTask(t.id);
 }
 
@@ -1958,12 +2122,18 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     openSearch();
   }
+  // In the wiki, n starts a page, and the board's other keys do nothing.
+  if (plain && typeof wiki !== "undefined" && wiki.on && ["n", "f", "h"].includes(e.key)) {
+    if (e.key === "n") { e.preventDefault(); newWikiPage(); }
+    return;
+  }
   if (e.key === "n" && plain && !$("#new-task").hidden) { e.preventDefault(); newTask(); }
   if (e.key === "f" && plain && !$("#filter-box").hidden) { e.preventDefault(); $("#filter").focus(); }
   if (e.key === "h" && plain && !$("#human-only").hidden) { e.preventDefault(); setHumanOnly(!isHumanOnly()); }
 });
 
 window.addEventListener("hashchange", () => {
+  if (location.hash.startsWith("#~wiki")) { showWikiFromHash(); return; }
   const { slug, task, board } = readHash();
   if ((slug || "all") !== state.project || board !== state.on) setProject(slug || "all", board);
   if (task && task !== state.task) openTask(task);
@@ -2318,8 +2488,11 @@ function toggleSettingsMenu() {
   button.classList.add("open");
   const menu = el("div", { class: "menu", role: "menu", tabindex: "-1" },
     el("button", { onclick: () => openSettings() }, icon("settings"), tr("Settings")),
-    el("button", { onclick: () => { closeMenu(); checkForUpdates(); } }, icon("update"), tr("Check for updates"),
-      el("span", { class: "value" }, `v${state.board.version}`)),
+    updatesOff
+      ? el("button", { onclick: () => openSettings("about") }, icon("update"), tr("Version"),
+          el("span", { class: "value" }, `v${state.board.version}`))
+      : el("button", { onclick: () => { closeMenu(); checkForUpdates(); } }, icon("update"), tr("Check for updates"),
+          el("span", { class: "value" }, `v${state.board.version}`)),
     el("button", { onclick: () => openSettings("about") }, icon("news"), tr("What's new?")),
     el("button", { onclick: sync }, icon("sync"), tr("Sync")));
   document.body.append(menu);
@@ -2341,6 +2514,7 @@ function openSettings(section = "board") {
   $("#settings-notify-row").hidden = !canNotify();
   $("#settings-notify").checked = notifyOn();
   document.querySelectorAll("[data-property]").forEach((box) => { box.checked = !isPropertyHidden(box.dataset.property); });
+  renderCardFieldSettings();
   $("#sync-url").value = syncRemote || "";
   $("#sync-create").hidden = !!syncRemote;
   $("#sync-error").hidden = true;
@@ -2417,9 +2591,35 @@ $('.settings-pane[data-section="board"]').append(...["Description", "Priority", 
 }
 $("#settings-update").addEventListener("click", checkForUpdates);
 
+function renderCardFieldSettings() {
+  const shown = state.board?.card_fields || {};
+  $("#settings-card-fields").replaceChildren(...EXTRA_FIELDS.map(([field, name]) => el("tr", {},
+    el("td", {}, tr(name)),
+    ...["board", "list"].map((view) => el("td", {}, el("span", { class: "switch" },
+      el("input", { type: "checkbox", checked: (shown[view] || []).includes(field), "aria-label": `${tr(name)} (${view})`,
+                    onchange: (e) => saveSetting(e.target, { view, field, shown: e.target.checked }) }),
+      el("span")))))));
+  $("#settings-issue-types").value = (state.board?.issue_types || []).join(", ");
+}
+
+$("#settings-issue-types").addEventListener("change", async (e) => {
+  try {
+    await api("PATCH", "/settings", { issue_types: e.target.value });
+    await loadBoard();
+    e.target.value = (state.board?.issue_types || []).join(", ");
+  } catch (err) { toast(err.message); }
+});
+$("#settings-issue-types").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
+
+// A build with no release server (this fork) is updated by hand, so its update buttons go away.
+let updatesOff = false;
+
 async function checkUpdate() {
   try {
-    showUpdate(await api("GET", "/update", null, "local"));
+    const status = await api("GET", "/update", null, "local");
+    updatesOff = !!status.disabled;
+    $("#settings-update").hidden = updatesOff;
+    showUpdate(status);
   } catch {}
   checkSharedUpdate();
 }
@@ -2571,7 +2771,9 @@ loadDictionary().then(() => {
   loadNetwork();
   schedulePoll();
   {
-    let { slug, task, board } = readHash();
+    // A wiki address shows the wiki once the board, and so the sidebar, is in.
+    const wikiAt = location.hash.startsWith("#~wiki") ? location.hash : null;
+    let { slug, task, board } = wikiAt ? { slug: null, task: null, board: "local" } : readHash();
     if (!slug) {
       const saved = localStorageGet("kanzo.project") || "all";
       board = saved.startsWith("@") ? "shared" : "local";
@@ -2585,7 +2787,14 @@ loadDictionary().then(() => {
       state.project = joined || board === "local" ? slug : "all";
       updateHash();
       loadOther();
-      loadBoard().then(() => { if (task) openTask(task); });
+      if (wikiAt) {
+        // The wiki is this computer's, so its board is the one behind it.
+        if (state.on !== "local") { state.on = "local"; state.project = "all"; }
+        history.replaceState(null, "", wikiAt);
+        loadBoard().then(() => showWikiFromHash());
+      } else {
+        loadBoard().then(() => { if (task) openTask(task); });
+      }
     });
   }
 });

@@ -335,6 +335,14 @@ struct UpdateTaskArgs {
     comment: Option<String>,
     /// Asks the user to look; the task's next move clears it.
     escalated: Option<bool>,
+    /// Comma-separated, from the board's list, like bug; "" clears.
+    issue_types: Option<String>,
+    /// Who develops it, comma-separated; "" clears.
+    developers: Option<String>,
+    /// Like 3h or 2 days; "" clears.
+    dev_estimate: Option<String>,
+    /// When it was finished, like 2026-12-31T17:30; "" clears.
+    finish_at: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -610,6 +618,13 @@ impl Kanzo {
                         waits_on: args.waits_on,
                         escalated: args.escalated,
                         taken_by,
+                        extra: store::ExtraPatch {
+                            issue_types: args.issue_types,
+                            developers: args.developers,
+                            dev_estimate: args.dev_estimate,
+                            finish_at: args.finish_at,
+                            ..Default::default()
+                        },
                     },
                     comment,
                 )?;
@@ -828,6 +843,20 @@ fn task_detail(ctx: &Ctx, store: &Store, t: &Task) -> store::Result<String> {
     }
     if !t.url.is_empty() && shown(&hidden, "url") {
         let _ = write!(out, "\nurl: {}", t.url);
+    }
+    for (name, value) in [
+        ("issue types", t.issue_types.join(", ")),
+        ("developers", t.developers.join(", ")),
+        ("reporters", t.reporters.join(", ")),
+        ("customer", t.customer_pic.join(", ")),
+        ("requested", t.requested_at.clone()),
+        ("dev estimate", t.dev_estimate.clone()),
+        ("boss estimate", t.boss_estimate.clone()),
+        ("finished", t.finish_at.replacen('T', " ", 1)),
+    ] {
+        if !value.is_empty() {
+            let _ = write!(out, "\n{name}: {value}");
+        }
     }
     out.push('\n');
     if !t.description.is_empty() && shown(&hidden, "description") {
