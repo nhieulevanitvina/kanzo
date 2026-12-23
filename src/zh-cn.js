@@ -34,7 +34,7 @@ const ZH_CN = {
   "Board not reachable — is kanzo running?": "看板连不上——kanzo 还在运行吗？",
 
   // Columns and cards.
-  "Welcome to Kanzo": "欢迎使用 Kanzo",
+  "Welcome to ITVINA": "欢迎使用 Kanzo",
   "Create your first project in the sidebar. Link it to a git repo and agents working in that repo will find it on their own.":
     "在侧边栏创建你的第一个项目。把它关联到 git 仓库，在那个仓库里干活的智能体会自己找到它。",
   "Show older": "显示更早的",

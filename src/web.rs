@@ -28,6 +28,7 @@ const APP_JS: &str = include_str!("app.js");
 const WIKI_JS: &str = include_str!("wiki.js");
 const SW_JS: &str = include_str!("sw.js");
 const ZH_CN_JS: &str = include_str!("zh-cn.js");
+const VI_JS: &str = include_str!("vi.js");
 const LOGO: &[u8] = include_bytes!("logo.png");
 const ICON: &[u8] = include_bytes!("icon.png");
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
@@ -230,6 +231,7 @@ fn router(home: Home, guard: Arc<Guard>, shutdown: CancellationToken, push: Arc<
             "/i18n/zh-cn.js",
             get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], ZH_CN_JS) }),
         )
+        .route("/i18n/vi.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], VI_JS) }))
         .route("/logo.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], LOGO) }))
         .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], ICON) }))
         .route("/changelog.md", get(|| async { ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], CHANGELOG) }))
@@ -844,6 +846,10 @@ struct Patch {
     issue_types: Option<String>,
     developers: Option<String>,
     reporters: Option<String>,
+    must_complete_at: Option<String>,
+    estimate_done_at: Option<String>,
+    helpers: Option<String>,
+    testers: Option<String>,
 }
 
 async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Patch>) -> Response {
@@ -873,6 +879,10 @@ async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Pat
                     issue_types: p.issue_types,
                     developers: p.developers,
                     reporters: p.reporters,
+                    must_complete_at: p.must_complete_at,
+                    estimate_done_at: p.estimate_done_at,
+                    helpers: p.helpers,
+                    testers: p.testers,
                 },
             },
         )

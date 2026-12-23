@@ -40,7 +40,7 @@ const PENDING_MAX: usize = 20;
 const BROWSERS_MAX: usize = 10;
 
 /// The languages the service worker has the notification's words in.
-const LANGS: [&str; 2] = ["en", "zh-cn"];
+const LANGS: [&str; 3] = ["en", "zh-cn", "vi"];
 
 /// A token lives 12 hours and is reused until its last hour: Apple asks not to make a new one
 /// more often than once an hour.

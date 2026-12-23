@@ -215,6 +215,27 @@ const MIGRATIONS: &[&str] = &[
      CREATE TRIGGER wiki_pages_delete AFTER DELETE ON wiki_pages BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
      CREATE TRIGGER wiki_comments_insert AFTER INSERT ON wiki_comments BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;
      CREATE TRIGGER wiki_comments_delete AFTER DELETE ON wiki_comments BEGIN UPDATE meta SET value = value + 1 WHERE key = 'changes'; END;",
+    // The deadline, the date the team expects to finish, and the people who help and test.
+    // Dates are `YYYY-MM-DDTHH:MM` like finish_at; the lists are comma-separated like developers.
+    "ALTER TABLE tasks ADD COLUMN must_complete_at TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN estimate_done_at TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN helpers TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN testers TEXT NOT NULL DEFAULT '';
+     DROP TRIGGER events_task_updated;
+     CREATE TRIGGER events_task_updated AFTER UPDATE ON tasks
+     WHEN old.status IS new.status AND (old.title IS NOT new.title OR old.description IS NOT new.description
+         OR old.tags IS NOT new.tags OR old.url IS NOT new.url OR old.human IS NOT new.human
+         OR old.project_id IS NOT new.project_id OR old.priority IS NOT new.priority
+         OR old.color IS NOT new.color OR old.finish_at IS NOT new.finish_at
+         OR old.dev_estimate IS NOT new.dev_estimate OR old.boss_estimate IS NOT new.boss_estimate
+         OR old.customer_pic IS NOT new.customer_pic OR old.requested_at IS NOT new.requested_at
+         OR old.issue_types IS NOT new.issue_types OR old.developers IS NOT new.developers
+         OR old.reporters IS NOT new.reporters
+         OR old.must_complete_at IS NOT new.must_complete_at OR old.estimate_done_at IS NOT new.estimate_done_at
+         OR old.helpers IS NOT new.helpers OR old.testers IS NOT new.testers) BEGIN
+         INSERT INTO events (kind, task_id, project_id, project, status_to)
+         VALUES ('task.updated', new.id, new.project_id, (SELECT slug FROM projects WHERE id = new.project_id), new.status);
+     END;",
 ];
 
 /// A task's marking color, the background of its card; "" is none.
@@ -224,8 +245,21 @@ pub const TASK_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "
 const DEFAULT_ISSUE_TYPES: &str = "bug,feature,improvement,support";
 
 /// The extra fields a card can show on a line of its own; Settings picks them for the board and the list.
-pub const CARD_FIELDS: [&str; 8] =
-    ["issue_types", "developers", "reporters", "customer_pic", "requested_at", "dev_estimate", "boss_estimate", "finish_at"];
+pub const CARD_FIELDS: [&str; 13] = [
+    "description",
+    "issue_types",
+    "developers",
+    "reporters",
+    "helpers",
+    "testers",
+    "customer_pic",
+    "requested_at",
+    "dev_estimate",
+    "boss_estimate",
+    "must_complete_at",
+    "estimate_done_at",
+    "finish_at",
+];
 
 /// A wiki page's statuses, in their order.
 pub const WIKI_STATUSES: [&str; 4] = ["draft", "review", "published", "archived"];
@@ -338,6 +372,16 @@ pub struct Task {
     pub developers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reporters: Vec<String>,
+    /// The date it must be done by, `YYYY-MM-DDTHH:MM`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub must_complete_at: String,
+    /// The date the team expects to be done, `YYYY-MM-DDTHH:MM`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub estimate_done_at: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub testers: Vec<String>,
     pub status: String,
     pub position: f64,
     pub created_at: String,
@@ -457,12 +501,16 @@ pub struct ExtraPatch {
     pub issue_types: Option<String>,
     pub developers: Option<String>,
     pub reporters: Option<String>,
+    pub must_complete_at: Option<String>,
+    pub estimate_done_at: Option<String>,
+    pub helpers: Option<String>,
+    pub testers: Option<String>,
 }
 
 /// The extra fields, checked and cleaned, in the order of `EXTRA_COLUMNS`.
-type CleanExtra = [Option<String>; 9];
+type CleanExtra = [Option<String>; 13];
 
-const EXTRA_COLUMNS: [&str; 9] = [
+const EXTRA_COLUMNS: [&str; 13] = [
     "color",
     "finish_at",
     "dev_estimate",
@@ -472,6 +520,10 @@ const EXTRA_COLUMNS: [&str; 9] = [
     "issue_types",
     "developers",
     "reporters",
+    "must_complete_at",
+    "estimate_done_at",
+    "helpers",
+    "testers",
 ];
 
 /// The most a comment saved with a task edit (`update_task`'s `comment`) can hold: 16 KiB of
@@ -991,7 +1043,8 @@ impl Store {
             t.created_at, t.updated_at, (SELECT count(*) FROM comments c WHERE c.task_id = t.id), t.tags, t.human,
             t.url, t.escalated, t.priority, t.taken_by,
             t.color, t.finish_at, t.dev_estimate, t.boss_estimate, t.customer_pic, t.requested_at,
-            t.issue_types, t.developers, t.reporters
+            t.issue_types, t.developers, t.reporters,
+            t.must_complete_at, t.estimate_done_at, t.helpers, t.testers
         FROM tasks t JOIN projects p ON p.id = t.project_id";
 
     fn task_row(r: &Row) -> rusqlite::Result<Task> {
@@ -1008,6 +1061,10 @@ impl Store {
             issue_types: list(21)?,
             developers: list(22)?,
             reporters: list(23)?,
+            must_complete_at: r.get(24)?,
+            estimate_done_at: r.get(25)?,
+            helpers: list(26)?,
+            testers: list(27)?,
             id: r.get(0)?,
             project: r.get(1)?,
             title: r.get(2)?,
@@ -1362,7 +1419,12 @@ impl Store {
                 .query_row("SELECT value FROM meta WHERE key = ?1", [format!("card_fields_{view}")], |r| r.get(0))
                 .optional()?;
             // Until Settings says otherwise, the list shows them all and the board the few that fit.
-            let default = if view == "list" { CARD_FIELDS.join(",") } else { "issue_types,developers,finish_at".into() };
+            // The description only when asked: neither view shows it by default.
+            let default = if view == "list" {
+                CARD_FIELDS.iter().filter(|f| **f != "description").copied().collect::<Vec<_>>().join(",")
+            } else {
+                "issue_types,developers,must_complete_at".into()
+            };
             let shown = saved.unwrap_or(default);
             let shown: Vec<String> =
                 CARD_FIELDS.iter().filter(|f| shown.split(',').any(|s| s == **f)).map(|f| f.to_string()).collect();
@@ -1413,6 +1475,8 @@ impl Store {
             })
             .transpose()?;
         let finish_at = extra.finish_at.as_deref().map(clean_datetime).transpose()?;
+        let must_complete_at = extra.must_complete_at.as_deref().map(clean_datetime).transpose()?;
+        let estimate_done_at = extra.estimate_done_at.as_deref().map(clean_datetime).transpose()?;
         let requested_at = extra
             .requested_at
             .as_deref()
@@ -1458,6 +1522,10 @@ impl Store {
             issue_types,
             names(&extra.developers),
             names(&extra.reporters),
+            must_complete_at,
+            estimate_done_at,
+            names(&extra.helpers),
+            names(&extra.testers),
         ])
     }
 
@@ -1894,7 +1962,11 @@ const IMAGE_COUNT: &str = "(SELECT count(*) FROM images WHERE task_id = t.id)";
 /// Computed, never stored: reopening a task blocks what waits on it again, with nothing to keep in step.
 const WAITING: &str = "EXISTS (SELECT 1 FROM task_waits w JOIN tasks b ON b.id = w.waits_on_id
     WHERE w.task_id = t.id AND b.status <> 'done' AND b.status <> 'closed')";
-const QUALIFIERS: [&str; 23] = [
+const QUALIFIERS: [&str; 27] = [
+    "helper",
+    "tester",
+    "due",
+    "eta",
     "type",
     "developer",
     "reporter",
@@ -1961,7 +2033,7 @@ impl Filter {
         }
         // The people and the issue type too. Not comments: reading every comment made each
         // keystroke slow on a big board, and `comment:` still searches them.
-        text.push_str(" || ' ' || t.developers || ' ' || t.reporters || ' ' || t.customer_pic || ' ' || t.issue_types");
+        text.push_str(" || ' ' || t.developers || ' ' || t.reporters || ' ' || t.customer_pic || ' ' || t.issue_types || ' ' || t.helpers || ' ' || t.testers");
         format!("has_word({text}, {n})")
     }
 
@@ -2007,6 +2079,14 @@ impl Filter {
             ("pic", word) => format!("has_word(t.customer_pic, {})", self.bind(word)),
             ("color", color) => format!("t.color = {}", self.bind(color)),
             ("finish", range) => format!("(t.finish_at <> '' AND {})", range_sql("substr(t.finish_at, 1, 10)", range, date)?),
+            ("helper", word) => format!("has_word(t.helpers, {})", self.bind(word)),
+            ("tester", word) => format!("has_word(t.testers, {})", self.bind(word)),
+            ("due", range) => format!("(t.must_complete_at <> '' AND {})", range_sql("substr(t.must_complete_at, 1, 10)", range, date)?),
+            ("eta", range) => format!("(t.estimate_done_at <> '' AND {})", range_sql("substr(t.estimate_done_at, 1, 10)", range, date)?),
+            ("has" | "no", "helper") => "t.helpers <> ''".to_string(),
+            ("has" | "no", "tester") => "t.testers <> ''".to_string(),
+            ("has" | "no", "due") => "t.must_complete_at <> ''".to_string(),
+            ("has" | "no", "eta") => "t.estimate_done_at <> ''".to_string(),
             ("requested", range) => format!("(t.requested_at <> '' AND {})", range_sql("t.requested_at", range, date)?),
             ("has" | "no", "type") => "t.issue_types <> ''".to_string(),
             ("has" | "no", "developer") => "t.developers <> ''".to_string(),
@@ -2416,13 +2496,51 @@ mod tests {
     #[test]
     fn card_fields_have_defaults_and_change_per_view() {
         let (_dir, s) = store();
-        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "developers", "finish_at"]);
-        assert_eq!(s.card_fields().unwrap()["list"].len(), CARD_FIELDS.len());
+        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "developers", "must_complete_at"]);
+        assert_eq!(s.card_fields().unwrap()["list"].len(), CARD_FIELDS.len() - 1, "all but the description");
         s.set_card_field("board", "developers", false).unwrap();
         s.set_card_field("board", "reporters", true).unwrap();
-        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "reporters", "finish_at"], "in their own order");
+        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "reporters", "must_complete_at"], "in their own order");
+        s.set_card_field("board", "description", true).unwrap();
+        assert_eq!(s.card_fields().unwrap()["board"][0], "description", "the description comes first");
         assert!(s.set_card_field("board", "title", true).is_err());
         assert!(s.set_card_field("wall", "developers", true).is_err());
+    }
+
+    #[test]
+    fn deadline_dates_and_helpers_are_saved_and_searched() {
+        let (_dir, s) = store();
+        let p = s.create_project("api", "", None).unwrap();
+        let a = s.create_task(p.id, "a", "").unwrap();
+        let b = s.create_task(p.id, "b", "").unwrap();
+        let before = s.last_event().unwrap();
+        let t = s
+            .update_task(
+                a.id,
+                extra(|e| {
+                    e.must_complete_at = Some("2026-12-31 17:00".into());
+                    e.estimate_done_at = Some("2026-12-20".into());
+                    e.helpers = Some("Minh, minh, Hà".into());
+                    e.testers = Some("Lan".into());
+                }),
+            )
+            .unwrap();
+        assert_eq!((t.must_complete_at.as_str(), t.estimate_done_at.as_str()), ("2026-12-31T17:00", "2026-12-20T00:00"));
+        assert_eq!((t.helpers.clone(), t.testers.clone()), (vec!["Minh".into(), "Hà".into()], vec!["Lan".into()]));
+        assert_eq!(kinds(&s, before).len(), 1, "one edit, one event");
+        assert!(s.update_task(a.id, extra(|e| e.must_complete_at = Some("soon".into()))).is_err());
+        let ids = |q: &str| {
+            let mut ids: Vec<i64> = s.search(q, None).unwrap().iter().map(|t| t.id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids("due:2026-12-31"), [a.id]);
+        assert_eq!(ids("due:<2026-12-01"), Vec::<i64>::new());
+        assert_eq!(ids("eta:<2026-12-25"), [a.id]);
+        assert_eq!(ids("helper:minh"), [a.id]);
+        assert_eq!(ids("tester:lan"), [a.id]);
+        assert_eq!(ids("no:tester"), [b.id]);
+        assert_eq!(ids("Lan"), [a.id], "a plain word finds the people too");
     }
 
     #[test]

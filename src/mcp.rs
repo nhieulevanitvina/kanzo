@@ -852,6 +852,10 @@ fn task_detail(ctx: &Ctx, store: &Store, t: &Task) -> store::Result<String> {
         ("requested", t.requested_at.clone()),
         ("dev estimate", t.dev_estimate.clone()),
         ("boss estimate", t.boss_estimate.clone()),
+        ("helpers", t.helpers.join(", ")),
+        ("testers", t.testers.join(", ")),
+        ("must complete by", t.must_complete_at.replacen('T', " ", 1)),
+        ("expected done", t.estimate_done_at.replacen('T', " ", 1)),
         ("finished", t.finish_at.replacen('T', " ", 1)),
     ] {
         if !value.is_empty() {

@@ -5,8 +5,8 @@
 // empty push, and the browser wakes this worker, even with no board page open. The worker then
 // asks Kanzo what to show, so nothing about a task goes through the push service.
 
-const NEEDS_YOU = { en: "{0} needs you", "zh-cn": "{0} 需要你处理" };
-const A_TASK = { en: "A task needs you", "zh-cn": "有任务需要你处理" };
+const NEEDS_YOU = { en: "{0} needs you", "zh-cn": "{0} 需要你处理", vi: "{0} cần bạn xem" };
+const A_TASK = { en: "A task needs you", "zh-cn": "有任务需要你处理", vi: "Có task cần bạn xem" };
 
 self.addEventListener("install", () => self.skipWaiting());
 // Takes the open pages at once, so a click brings one back without reloading it.

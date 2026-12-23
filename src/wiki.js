@@ -58,7 +58,7 @@ function wikiHash() {
 
 function setWikiHash() {
   if (location.hash !== wikiHash()) history.replaceState(null, "", wikiHash());
-  document.title = wiki.data ? `${wiki.data.page.title} · Kanzo` : "Wiki · Kanzo";
+  document.title = wiki.data ? `${wiki.data.page.title} · ITVINA` : "Wiki · ITVINA";
 }
 
 // The sidebar's part: a heading, All pages, then the tree.
@@ -276,7 +276,7 @@ function leaveWiki() {
   wiki.data = null;
   document.body.classList.remove("wiki-on");
   $("#wiki").hidden = true;
-  document.title = "Kanzo";
+  document.title = "ITVINA";
 }
 
 function openWikiCategory(id) {
@@ -507,16 +507,26 @@ function renderWikiPage() {
 
   const desc = el("textarea", { class: "inline desc-input", rows: "6", placeholder: tr("Write the page (Markdown). Paste or drop images.") });
   desc.value = page.description;
-  const view = el("div", { class: "inline md desc-view", tabindex: "0", role: "button", "aria-label": tr("Edit the page") });
+  // Reading is plain: a click or a selection never edits, so the text can be copied. The Edit
+  // button, or a double click on the text, starts editing; an empty page starts in it.
+  const view = el("div", { class: "md desc-view wiki-read", title: tr("Double-click to edit") });
+  const editButton = el("button", { type: "button", class: "btn wiki-edit-toggle" });
+  const copyButton = el("button", { type: "button", class: "btn", title: tr("Copy the page as text") }, icon("copy"), tr("Copy"));
   const show = () => {
     const editing = document.activeElement === desc || !desc.value.trim();
     desc.hidden = !editing;
     view.hidden = editing;
+    editButton.replaceChildren(icon(editing ? "check" : "rename"), editing ? tr("Done") : tr("Edit"));
     if (editing) fit(desc); else view.innerHTML = markdown(desc.value);
   };
-  function editDescription() { view.hidden = true; desc.hidden = false; fit(desc); desc.focus(); }
-  view.addEventListener("mousedown", (e) => { if (e.target.closest("a")) e.preventDefault(); });
-  view.addEventListener("focus", editDescription);
+  function editDescription() { view.hidden = true; desc.hidden = false; fit(desc); desc.focus(); show(); }
+  // Pressing a button must not take the focus from the text, or leaving it would save first and then reopen.
+  for (const b of [editButton, copyButton]) b.addEventListener("mousedown", (e) => e.preventDefault());
+  editButton.addEventListener("click", () => { if (document.activeElement === desc) desc.blur(); else editDescription(); });
+  copyButton.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(desc.value); toast(tr("Copied")); } catch { toast(tr("Can't copy here; select the text and copy it")); }
+  });
+  view.addEventListener("dblclick", (e) => { if (!e.target.closest("a")) editDescription(); });
   desc.addEventListener("input", () => fit(desc));
   desc.addEventListener("keydown", (e) => {
     if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); e.stopPropagation(); desc.blur(); }
@@ -543,7 +553,7 @@ function renderWikiPage() {
     e.preventDefault();
     insertImages(images);
   });
-  const section = el("div", { class: "section wiki-text" }, desc, view);
+  const section = el("div", { class: "section wiki-text" }, el("div", { class: "wiki-text-bar" }, editButton, copyButton), desc, view);
   section.addEventListener("dragover", (e) => {
     if (!e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
     e.preventDefault();

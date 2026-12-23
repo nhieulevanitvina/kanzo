@@ -124,8 +124,9 @@ applyTheme();
 // source strings, so it runs with no dictionary at all.
 const LANG = (() => {
   const saved = localStorageGet("kanzo.lang");
-  if (saved === "zh-cn" || saved === "en") return saved;
-  return (navigator.language || "").toLowerCase().startsWith("zh") ? "zh-cn" : "en";
+  if (saved === "zh-cn" || saved === "vi" || saved === "en") return saved;
+  const browser = (navigator.language || "").toLowerCase();
+  return browser.startsWith("zh") ? "zh-cn" : browser.startsWith("vi") ? "vi" : "en";
 })();
 
 let DICT = null;
@@ -191,6 +192,8 @@ const ICONS = {
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   finish: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
 };
 
 function icon(name, color) {
@@ -787,7 +790,7 @@ function renderColumns() {
     state.layout = "";
     columns.style.display = "flex";
     columns.replaceChildren(el("div", { class: "empty" },
-      el("h1", {}, tr("Welcome to Kanzo")),
+      el("h1", {}, tr("Welcome to ITVINA")),
       el("p", {}, tr("Create your first project in the sidebar. Link it to a git repo and agents working in that repo will find it on their own.")),
       el("button", { class: "btn primary", onclick: showNewProject }, tr("New project"))));
     return;
@@ -1005,10 +1008,11 @@ const inRange = (side) => (v) => {
   const ends = v.split("..");
   return ends.length > 1 ? ends.length === 2 && ends.every(side) : side(v.replace(/^(>=|<=|>|<)/, ""));
 };
-const isField = (v) => ["description", "priority", "tags", "url", "comments", "images", "type", "developer", "reporter", "pic", "color", "finish", "requested", "estimate"].includes(v);
+const isField = (v) => ["description", "priority", "tags", "url", "comments", "images", "type", "developer", "reporter", "pic", "color", "finish", "requested", "estimate", "helper", "tester", "due", "eta"].includes(v);
 const isPriority = (v) => /^p?[0-3]$/.test(v);
 // What the server takes as each qualifier's value: anything else makes it a plain word.
 const QUALIFIERS = new Map([
+  ["helper", anyText], ["tester", anyText], ["due", inRange(isDate)], ["eta", inRange(isDate)],
   ["type", anyText], ["developer", anyText], ["reporter", anyText], ["pic", anyText], ["color", anyText],
   ["finish", inRange(isDate)], ["requested", inRange(isDate)],
   ["tag", anyText], ["status", anyText], ["project", anyText], ["title", anyText], ["description", anyText],
@@ -1082,6 +1086,13 @@ function summary(t, ...extra) {
   ];
 }
 
+// The description and chips of a card: the description only where Settings → Task fields shows it.
+function cardSummary(t, row, ...extra) {
+  const [desc, chips] = summary(t, ...extra);
+  const shown = (state.board?.card_fields?.[row ? "list" : "board"] || []).includes("description");
+  return [shown ? desc : null, chips];
+}
+
 // "P1", or "" for a task without a priority.
 function priorityLabel(t) {
   return t.priority == null ? "" : `P${t.priority}`;
@@ -1092,9 +1103,11 @@ const TASK_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple
 
 // The extra fields, in the order Settings and cards show them.
 const EXTRA_FIELDS = [
-  ["issue_types", "Issue type"], ["developers", "Developer"], ["reporters", "Reporter"], ["customer_pic", "Customer PIC"],
+  ["description", "Description"],
+  ["issue_types", "Issue type"], ["developers", "Developer"], ["reporters", "Reporter"], ["helpers", "Help people"],
+  ["testers", "Tester"], ["customer_pic", "Customer PIC"],
   ["requested_at", "Customer request date"], ["dev_estimate", "Dev estimate"], ["boss_estimate", "Boss estimate"],
-  ["finish_at", "Finish date"],
+  ["must_complete_at", "Must complete date"], ["estimate_done_at", "Estimate done date"], ["finish_at", "Finish date"],
 ];
 
 // 2026-12-23 as 23/12, with the year only when it isn't this one; with a time, 23/12 17:30.
@@ -1103,6 +1116,14 @@ function shortDate(text) {
   if (!m) return text || "";
   const year = Number(m[1]) === new Date().getFullYear() ? "" : `/${m[1]}`;
   return `${m[3]}/${m[2]}${year}${m[4] ? ` ${m[4]}` : ""}`;
+}
+
+// A deadline in the past, on a task that isn't finished.
+function overdue(deadline, t) {
+  if (t.status === "done" || t.status === "closed" || t.finish_at) return false;
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return deadline < `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
 // One line of chips, no labels: the field shows in each chip's tooltip, and a small mark tells
@@ -1118,6 +1139,10 @@ function extraLine(t, view) {
     if (field === "issue_types") value.forEach((v) => chip(field, v, null, `type type-${v.replace(/[^a-z0-9-]/g, "")}`));
     else if (field === "developers") value.forEach((v) => chip(field, v, "human"));
     else if (field === "reporters") value.forEach((v) => chip(field, v, "rename"));
+    else if (field === "helpers") value.forEach((v) => chip(field, v, "human"));
+    else if (field === "testers") value.forEach((v) => chip(field, v, "check"));
+    else if (field === "must_complete_at") chip(field, shortDate(value), "calendar", overdue(value, t) ? "overdue" : "");
+    else if (field === "estimate_done_at") chip(field, shortDate(value), "clock");
     else if (field === "customer_pic") value.forEach((v) => chip(field, v, "building"));
     else if (field === "requested_at") chip(field, shortDate(value), "calendar");
     else if (field === "dev_estimate") chip(field, value, "clock");
@@ -1324,7 +1349,7 @@ function card(t, showProject, row) {
       el("span", { class: "num", title: tr("Copy {0}", key(t)), onclick: (e) => { e.stopPropagation(); copyKey(key(t)); } },
         showProject ? el("span", { class: "dot", style: `background:${projectColor(t.project)}` }) : null, `#${t.id}`)),
     row ? null : escalated,
-    ...summary(t, takenChip(t), waitChip(t), urlChip(t)).slice(row ? 1 : 0),
+    ...cardSummary(t, row, takenChip(t), waitChip(t), urlChip(t)),
     extra,
     el("button", { type: "button", class: "color-pick", title: tr("Marking color"), "aria-label": tr("Marking color"), draggable: "false",
                    onclick: (e) => { e.stopPropagation(); toggleColorMenu(t, e.currentTarget); } }, icon("palette")));
@@ -1894,7 +1919,7 @@ function renderExtraFields(task) {
 
 for (const input of panel.querySelectorAll("[data-extra]")) {
   const field = input.dataset.extra;
-  const many = ["developers", "reporters", "customer_pic"].includes(field);
+  const many = ["developers", "reporters", "helpers", "testers", "customer_pic"].includes(field);
   // Each name once, as first typed, whatever its case: as the server keeps it.
   const clean = (v) => {
     if (!many) return v.trim();
@@ -2096,6 +2121,114 @@ $("#search").addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); select(selected + (e.key === "ArrowDown" ? 1 : -1)); }
   else if (e.key === "Enter" && results[selected]) { e.preventDefault(); pick(results[selected]); }
 });
+
+// The Filters form: a box for each thing a task has, which writes the query the search box
+// already understands, and reads it back, so typing and the form never disagree.
+const FILTER_TEXT = [["reporter", "Reporter"], ["developer", "Developer"], ["helper", "Help people"], ["tester", "Tester"],
+                     ["pic", "Customer PIC"], ["tag", "Tag"]];
+const FILTER_DATES = [["due", "Must complete date"], ["eta", "Estimate done date"], ["finish", "Finish date"],
+                      ["requested", "Customer request date"], ["created", "Created"]];
+const FILTER_KEYS = [...FILTER_TEXT.map(([k]) => k), ...FILTER_DATES.map(([k]) => k), "type", "status", "priority", "color"];
+const queryParts = (q) => q.match(/(?:[^\s"]+|"[^"]*"?)+/g) || [];
+const quoteValue = (v) => (/\s/.test(v) ? `"${v}"` : v);
+const dayText = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// One part, "name:value", as the form shows it: null for a part the form doesn't own.
+function filterValue(part) {
+  const m = !part.startsWith("-") && /^([a-z]+):(.*)$/.exec(part.replace(/"/g, ""));
+  return m && FILTER_KEYS.includes(m[1]) ? [m[1], m[2]] : null;
+}
+
+function formQuery() {
+  const parts = [];
+  for (const input of $("#search-filters").querySelectorAll("[data-filter]")) {
+    const value = input.value.trim();
+    if (value) parts.push(`${input.dataset.filter}:${quoteValue(value)}`);
+  }
+  for (const [key] of FILTER_DATES) {
+    const [from, to] = ["from", "to"].map((side) => $(`#search-filters [data-date="${key}-${side}"]`).value);
+    if (from && to) parts.push(`${key}:${from}..${to}`);
+    else if (from) parts.push(`${key}:>=${from}`);
+    else if (to) parts.push(`${key}:<=${to}`);
+  }
+  if ($("#search-filters [data-open]").checked) parts.push("-status:done", "-status:closed");
+  return parts;
+}
+
+function applyForm() {
+  const input = $("#search");
+  // What the form doesn't own stays, and the form's parts go after it.
+  const kept = queryParts(input.value).filter((p) => !filterValue(p) && p !== "-status:done" && p !== "-status:closed");
+  input.value = [...kept, ...formQuery()].join(" ");
+  paintQuery(input);
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 120);
+}
+
+function syncForm() {
+  const found = new Map(queryParts($("#search").value).map(filterValue).filter(Boolean));
+  const box = $("#search-filters");
+  for (const input of box.querySelectorAll("[data-filter]")) input.value = found.get(input.dataset.filter) || "";
+  for (const [key] of FILTER_DATES) {
+    const value = found.get(key) || "";
+    let [from, to] = ["", ""];
+    const range = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(value);
+    if (range) [, from, to] = range;
+    else if (/^>=\d{4}/.test(value)) from = value.slice(2);
+    else if (/^<=\d{4}/.test(value)) to = value.slice(2);
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(value)) from = to = value;
+    $(`[data-date="${key}-from"]`, box).value = from;
+    $(`[data-date="${key}-to"]`, box).value = to;
+  }
+  const parts = queryParts($("#search").value);
+  $("[data-open]", box).checked = parts.includes("-status:done") && parts.includes("-status:closed");
+}
+
+function buildFilterForm() {
+  const box = $("#search-filters");
+  const field = (label, control) => el("label", { class: "filter-field" }, el("span", {}, tr(label)), control);
+  const select = (key, options) => el("select", { class: "field", "data-filter": key },
+    el("option", { value: "" }, tr("Any")), ...options.map(([value, text]) => el("option", { value }, text ?? value)));
+  const board = state.board || { statuses: [], issue_types: [] };
+  const dateRange = ([key, label]) => el("div", { class: "filter-field filter-dates" }, el("span", {}, tr(label)),
+    el("input", { type: "date", class: "field", "data-date": `${key}-from`, "aria-label": `${tr(label)} ${tr("from")}` }),
+    el("span", { class: "to" }, "–"),
+    el("input", { type: "date", class: "field", "data-date": `${key}-to`, "aria-label": `${tr(label)} ${tr("to")}` }));
+  const shortcut = (label, from, to) => el("button", { type: "button", class: "btn", onclick: () => {
+    $('[data-date="due-from"]').value = from();
+    $('[data-date="due-to"]').value = to();
+    applyForm();
+  } }, tr(label));
+  const day = (offset) => { const d = new Date(); d.setDate(d.getDate() + offset); return dayText(d); };
+  const monday = () => { const d = new Date(); return -((d.getDay() + 6) % 7); };
+  box.replaceChildren(
+    el("div", { class: "filter-grid" },
+      ...FILTER_TEXT.map(([key, label]) => field(label, el("input", { class: "field", "data-filter": key, autocomplete: "off", spellcheck: "false" }))),
+      field("Issue type", select("type", board.issue_types.map((t) => [t]))),
+      field("Status", select("status", board.statuses.map((s) => [s, tr(s)]))),
+      field("Priority", select("priority", ["P0", "P1", "P2", "P3"].map((p) => [p]))),
+      field("Marking color", select("color", TASK_COLORS.map((c) => [c, tr(c)])))),
+    el("div", { class: "filter-grid dates" }, ...FILTER_DATES.map(dateRange)),
+    el("div", { class: "filter-quick" },
+      el("span", {}, tr("Must complete:")),
+      shortcut("Today", () => day(0), () => day(0)),
+      shortcut("This week", () => day(monday()), () => day(monday() + 6)),
+      shortcut("Overdue", () => "", () => day(-1)),
+      el("label", { class: "filter-open" }, el("input", { type: "checkbox", "data-open": "" }), tr("Not done yet")),
+      el("button", { type: "button", class: "btn", onclick: () => { $("#search").value = ""; paintQuery($("#search")); syncForm(); runSearch(); } }, tr("Clear"))));
+  box.oninput = box.onchange = applyForm;
+  syncForm();
+}
+
+function toggleSearchFilters(open = $("#search-filters").hidden) {
+  const box = $("#search-filters");
+  if (open) buildFilterForm();
+  box.hidden = !open;
+  $("#search-filters-toggle").setAttribute("aria-expanded", String(open));
+}
+
+$("#search-filters-toggle").addEventListener("click", () => toggleSearchFilters());
+$("#search").addEventListener("input", () => { if (!$("#search-filters").hidden) syncForm(); });
 
 document.addEventListener("keydown", (e) => {
   // The board waits behind a question, as it would behind confirm().
@@ -2583,7 +2716,7 @@ $('.settings-pane[data-section="board"]').append(...["Description", "Priority", 
   const pane = $('.settings-pane[data-section="board"]');
   const choose = el("select", { class: "field", style: "width:auto", "aria-label": tr("Language"),
                                 onchange: (e) => { localStorageSet("kanzo.lang", e.target.value); location.reload(); } },
-    el("option", { value: "en" }, "English"), el("option", { value: "zh-cn" }, "中文"));
+    el("option", { value: "en" }, "English"), el("option", { value: "vi" }, "Tiếng Việt"), el("option", { value: "zh-cn" }, "中文"));
   choose.value = LANG;
   pane.insertBefore(el("label", { class: "setting" },
     el("span", { class: "text" }, tr("Language"), el("span", {}, tr("The language of the board's interface"))), choose),
@@ -2738,7 +2871,7 @@ function loadDictionary() {
   if (LANG === "en") return Promise.resolve();
   return new Promise((resolve) => {
     const script = el("script", { src: `i18n/${LANG}.js` });
-    script.addEventListener("load", () => { try { DICT = ZH_CN; } catch { DICT = null; } resolve(); });
+    script.addEventListener("load", () => { try { DICT = LANG === "vi" ? VI : ZH_CN; } catch { DICT = null; } resolve(); });
     script.addEventListener("error", () => resolve());
     document.head.append(script);
   });
@@ -2749,7 +2882,7 @@ function loadDictionary() {
 // the board's dynamic parts are still empty, so no task content is touched.
 function walkStatic() {
   if (!DICT) return;
-  document.documentElement.lang = LANG === "zh-cn" ? "zh-CN" : "en";
+  document.documentElement.lang = LANG === "zh-cn" ? "zh-CN" : LANG;
   for (const node of document.body.querySelectorAll("*")) {
     for (const attr of ["title", "aria-label", "placeholder"]) {
       const value = node.getAttribute(attr);
@@ -2763,8 +2896,37 @@ function walkStatic() {
   }
 }
 
+// The phone's menu: folded by default, the choice kept on this device.
+{
+  const button = $("#mobile-menu");
+  const paint = () => {
+    const compact = localStorageGet("kanzo.compact") !== "0";
+    document.body.classList.toggle("compact", compact);
+    button.setAttribute("aria-expanded", String(!compact));
+  };
+  button.addEventListener("click", () => { localStorageSet("kanzo.compact", document.body.classList.contains("compact") ? "0" : "1"); paint(); });
+  paint();
+}
+
+// Each kind of device opens the board with its own filter, if Settings gives one.
+{
+  const pane = $('.settings-pane[data-section="board"]');
+  const first = pane.querySelector(".setting");
+  for (const [kind, label] of [["desktop", "Default filter on computers"], ["phone", "Default filter on phones"]]) {
+    const input = el("input", { class: "field", style: "width:220px", placeholder: "developer:huy -status:done", "aria-label": tr(label),
+                                autocomplete: "off", spellcheck: "false", onchange: (e) => localStorageSet(`kanzo.defaultFilter.${kind}`, e.target.value.trim()) });
+    input.value = localStorageGet(`kanzo.defaultFilter.${kind}`) || "";
+    pane.insertBefore(el("label", { class: "setting" },
+      el("span", { class: "text" }, tr(label), el("span", {}, tr("Fills the filter box when the board opens on this device; clear it to show everything"))), input), first);
+  }
+}
+
 loadDictionary().then(() => {
   walkStatic();
+  {
+    const preset = localStorageGet(`kanzo.defaultFilter.${matchMedia("(max-width: 700px)").matches ? "phone" : "desktop"}`);
+    if (preset) { $("#filter").value = preset; paintQuery($("#filter")); }
+  }
   checkUpdate();
   setInterval(checkUpdate, 24 * 60 * 60 * 1000);
   loadSyncRemote();
