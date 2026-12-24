@@ -854,6 +854,8 @@ fn task_detail(ctx: &Ctx, store: &Store, t: &Task) -> store::Result<String> {
         ("boss estimate", t.boss_estimate.clone()),
         ("helpers", t.helpers.join(", ")),
         ("testers", t.testers.join(", ")),
+        ("test status", t.test_status.clone()),
+        ("test failed", t.test_failed_count.clone()),
         ("must complete by", t.must_complete_at.replacen('T', " ", 1)),
         ("expected done", t.estimate_done_at.replacen('T', " ", 1)),
         ("finished", t.finish_at.replacen('T', " ", 1)),

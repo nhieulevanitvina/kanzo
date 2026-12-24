@@ -26,13 +26,15 @@ const INDEX: &str = include_str!("index.html");
 const IMAGE_LIMIT: usize = 25 * 1024 * 1024;
 const APP_JS: &str = include_str!("app.js");
 const WIKI_JS: &str = include_str!("wiki.js");
+const EDITOR_JS: &str = include_str!("editor.js");
+const LOGO_ITVINA: &[u8] = include_bytes!("logo-itvina.png");
 const SW_JS: &str = include_str!("sw.js");
 const ZH_CN_JS: &str = include_str!("zh-cn.js");
 const VI_JS: &str = include_str!("vi.js");
 const LOGO: &[u8] = include_bytes!("logo.png");
 const ICON: &[u8] = include_bytes!("icon.png");
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
-const MANIFEST: &str = r##"{"name":"Kanzo","start_url":"./","display":"standalone","background_color":"#ffffff","icons":[{"src":"icon.png","sizes":"192x192 512x512","type":"image/png"}]}"##;
+const MANIFEST: &str = r##"{"name":"ITVINA","start_url":"./","display":"standalone","background_color":"#ffffff","icons":[{"src":"icon.png","sizes":"192x192 512x512","type":"image/png"}]}"##;
 
 /// Scripts only from this server, so even a bug in the Markdown renderer cannot run injected script.
 /// The one inline script, which sets the theme before the first paint, runs by its hash.
@@ -225,6 +227,8 @@ fn router(home: Home, guard: Arc<Guard>, shutdown: CancellationToken, push: Arc<
     Router::new()
         .route("/", get(|| async { Html(INDEX) }))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS) }))
+        .route("/editor.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], EDITOR_JS) }))
+        .route("/logo-itvina.png", get(|| async { ([(header::CONTENT_TYPE, "image/png")], LOGO_ITVINA) }))
         .route("/wiki.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], WIKI_JS) }))
         .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SW_JS) }))
         .route(
@@ -850,6 +854,8 @@ struct Patch {
     estimate_done_at: Option<String>,
     helpers: Option<String>,
     testers: Option<String>,
+    test_status: Option<String>,
+    test_failed_count: Option<String>,
 }
 
 async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Patch>) -> Response {
@@ -883,6 +889,8 @@ async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Pat
                     estimate_done_at: p.estimate_done_at,
                     helpers: p.helpers,
                     testers: p.testers,
+                    test_status: p.test_status,
+                    test_failed_count: p.test_failed_count,
                 },
             },
         )

@@ -46,6 +46,8 @@ Quy ước giá trị: danh sách người/loại là chuỗi phân cách dấu 
 (giờ địa phương); `requested_at` chỉ ngày `YYYY-MM-DD`; rỗng = chưa đặt. Tên người: giữ cách viết của lần gõ đầu,
 khử trùng không phân biệt hoa thường (`clean_names`). Ngày nhập dạng `2026-12-31`, có/không giờ đều được (`clean_datetime`).
 
+Migration 21: `test_status`, `test_failed_count` (+ trigger sự kiện), `must_complete_at` cắt còn `YYYY-MM-DD` (`clean_day`).
+
 ### Thêm một trường task mới (công thức)
 1. Migration mới: `ALTER TABLE tasks ADD COLUMN ...` + tạo lại trigger `events_task_updated` có cột đó.
 2. `store.rs`: `Task` (+`skip_serializing_if`), `ExtraPatch`, `EXTRA_COLUMNS`, `CleanExtra` (đổi kích thước mảng),
@@ -80,6 +82,10 @@ Trang đọc mặc định ở chế độ **Read** (click không sửa); nút E
 - Tìm kiếm: hộp thoại `#search-dialog`, nút **Filters** mở form (`buildFilterForm`) sinh/đọc ngược chuỗi truy vấn (`applyForm`/`syncForm`).
 - Điện thoại (≤700px): `body.compact` ẩn sidebar + header trừ ô lọc; nút `#mobile-menu` (☰) bật/tắt, lưu `kanzo.compact`.
   Bộ lọc mặc định theo thiết bị: localStorage `kanzo.defaultFilter.phone|desktop`, điền vào `#filter` lúc khởi động.
+- Editor WYSIWYG: `src/editor.js` (nạp trước `app.js`, route `/editor.js`). `mdEditor(textarea, opts)` bọc một textarea (giữ Markdown, code cũ vẫn đọc `.value`)
+  bằng toolbar + vùng `contenteditable`. HTML→Markdown: `htmlToMarkdown()`; Markdown→HTML cho editor: `markdownToEditable()` (dùng `markdown()`).
+  `markdown()` (app.js) hỗ trợ list lồng nhau (`nestedList`), `:::collapse`, escape bằng `\`. Thụt/lùi list tự viết (`indent()`), vì execCommand sinh DOM sai;
+  lệnh khác bọc `keepCaret()` vì Chrome đưa con trỏ về đầu khối. Tránh lookbehind regex (trình duyệt cũ).
 - i18n: `LANG` (`localStorage kanzo.lang`, mặc định theo trình duyệt: en / vi / zh-cn); từ điển nạp `i18n/<lang>.js`;
   `walkStatic()` dịch chữ tĩnh của HTML theo khớp nguyên chuỗi; chuỗi thiếu → giữ tiếng Anh. Đổi ngôn ngữ = reload.
 - File JS/HTML ở working tree có thể bị đổi CRLF bởi công cụ; repo dùng **LF** (`git ls-files --eol` để kiểm).

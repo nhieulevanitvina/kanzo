@@ -21,6 +21,13 @@ link "All releases" trỏ repo của chúng tôi.
 - Đa ngôn ngữ: English / Tiếng Việt / 中文 (`vi.js`).
 - Kết quả: `cargo test` 179 pass; test giao diện tự động 20/21 (1 check sai của chính test); bản release đã build và đóng gói.
 
+**Đợt 3 (2026-12-23, nhánh `feature/editor-test-fields`, chưa commit)**
+- Tester test status (doing/done/failed) + Tester test failed count (text) — migration 21, card/Settings/lọc `test:`/Filters.
+- Must complete date chỉ còn ngày.
+- Editor WYSIWYG (task description + wiki), Markdown vẫn là định dạng lưu; list lồng nhau; **Collapsible block** (`:::collapse`).
+- Logo ITVINA ở sidebar (bấm → List all projects); favicon/icon PWA tự tạo từ logo; manifest đổi tên ITVINA.
+- Kiểm thử: `cargo test` 180 pass; test giao diện `kanzo-shots/t3.mjs` (round-trip Markdown, gõ phím thật, list/Tab, collapse, wiki, trường mới, logo) all pass.
+
 ## 2. Việc tiếp theo (đề xuất, chưa được duyệt)
 
 Ưu tiên cao
@@ -52,7 +59,11 @@ Cải tiến có thể làm
 - Không tự cập nhật; cập nhật bằng gói thủ công.
 
 ## 4. Trạng thái repo khi chốt thread
-- Chưa commit (đợt 2): `src/app.js index.html mcp.rs push.rs store.rs sw.js web.rs wiki.js zh-cn.js` (sửa), `src/vi.js` (mới), `docs/` (mới/bổ sung: README, ARCHITECTURE, FEATURES, BUILD-DEPLOY, plan/PLAN).
+- **Cập nhật 2026-12-24:** đang ở nhánh `feature/editor-test-fields` (tách từ `main`). **Đợt 3 chưa commit**: sửa `app.js index.html store.rs web.rs mcp.rs wiki.js vi.js icon.png logo.png` + docs; file mới `src/editor.js`, `src/logo-itvina.png`. Việc đầu tiên khi mở lại: commit + push nhánh này (hỏi người dùng).
+- Gói mới nhất (gồm đợt 3) build 2026-12-23 19:17; chưa thử trên máy Debian 13 thật.
+- Test giao diện: `C:\Users\Develop\kanzo-shots\t3.mjs` (cần `fresh-serve.sh` trước; ngoài repo).
+- Còn tồn (đợt 3): collapsible lồng nhau chỉ gõ được ở chế độ MD thô; `zh-cn.js` chưa có chuỗi cho editor/field mới; MCP chưa ghi được test_status/test_failed_count.
+- (Cũ) đợt 2: `src/app.js index.html mcp.rs push.rs store.rs sw.js web.rs wiki.js zh-cn.js`, `src/vi.js`, `docs/`.
 - Đã commit: `df3c9c5` (đợt 1 + tắt cập nhật). `docs/mockup/` đã có.
 - Gói mới nhất: `D:\Rustagon\www\kanzo-dist\kanzo-0.4.3-wiki-linux-x86_64.tar.gz` (+ `.sha256`) build ngày 2026-12-23, gồm toàn bộ đợt 2.
 - Cần nhớ khi merge upstream: xung đột số migration (18–20), `update.rs`/`main.rs` (tắt cập nhật), `store.rs` (`CARD_FIELDS`, `QUALIFIERS`, `EXTRA_COLUMNS`), `app.js`/`index.html` (rất nhiều chỗ chèn).

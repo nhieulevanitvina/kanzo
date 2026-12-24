@@ -14,9 +14,11 @@ Chọn **màu nền** của card (palette ở card và panel, chọn nhiều tas
 |---|---|---|
 | Issue type | nhiều, chọn từ danh sách tự định nghĩa (Settings) | `type:` |
 | Developer, Reporter, Help people, Tester | nhiều người | `developer: reporter: helper: tester:` |
+| Tester test status | chọn: trống / doing / done / failed | `test:failed`, `has:test` |
+| Tester test failed count | text tự do ("2 - lỗi login lần 2") | tìm thường |
 | Customer PIC | nhiều người | `pic:` |
 | Customer request date | ngày | `requested:` |
-| Must complete date (hạn phải xong) | ngày+giờ | `due:` (chip đỏ khi quá hạn) |
+| Must complete date (hạn phải xong) | **chỉ ngày** (không giờ; quá hạn khi hết ngày đó) | `due:` (chip đỏ khi quá hạn) |
 | Estimate done date (dự kiến xong) | ngày+giờ | `eta:` |
 | Finish date (hoàn thành thực tế) | ngày+giờ | `finish:` |
 | Dev estimate, Boss estimate | text tự do | `has:estimate` |
@@ -25,6 +27,21 @@ Chọn **màu nền** của card (palette ở card và panel, chọn nhiều tas
 **Settings → Task fields**: chọn trường nào hiện trên card thành **một dòng chip không nhãn**, riêng cho Board và List;
 gồm cả mục **Description** (mặc định tắt ở cả hai view); khai báo danh sách Issue types. List sort theo Finish date, group theo Issue type/Developer.
 Agent MCP đọc được các trường; ghi được issue_types, developers, dev_estimate, finish_at.
+
+## 2b. Editor WYSIWYG (Description của task và trang wiki)
+Soạn thảo trực quan, **lưu vẫn là Markdown** (nên tìm kiếm, export, MCP không đổi). Thanh công cụ hiện khi đang gõ:
+đậm / nghiêng / gạch ngang / code, H2 H3, danh sách chấm / số / checklist, **thụt vào ⇥ / lùi ra ⇤ (phím Tab / Shift+Tab)**,
+trích dẫn, khối code, liên kết, bảng (Tab sang ô, Tab ở ô cuối thêm hàng), đường kẻ, **Collapsible block ▸** (bấm lần nữa khi đang ở trong khối để gỡ),
+nút **MD** chuyển qua lại với văn bản Markdown thô. Dán văn bản Markdown thì được định dạng; dán ảnh: wiki chèn tại con trỏ, task đính kèm dạng thumbnail như cũ.
+
+Cú pháp mới trong Markdown: list lồng nhau (thụt 2 dấu cách mỗi cấp) và khối thu gọn:
+```
+:::collapse Tiêu đề
+nội dung (có thể có list, code...)
+:::
+```
+Hiển thị bằng `<details>` (bấm tiêu đề để mở/đóng, mặc định đóng); khối thu gọn lồng nhau được ở chế độ xem/Markdown, trong editor nên gõ ở Markdown thô.
+Ký tự `* _ ~ [ ]` gõ thường được lưu kèm dấu `\` để đọc lại không thành định dạng.
 
 ## 3. Tìm kiếm / lọc
 Từ thường tìm cả người & loại issue, **không** tìm comment (`comment:` vẫn có) và không tìm wiki.
@@ -36,6 +53,7 @@ Ví dụ: `developer:huy -status:done -status:closed`, `reporter:Lan due:<=2026-
 **Default filter on computers / on phones**.
 
 ## 5. Khác
-- Tên hiển thị **ITVINA** (sidebar, tiêu đề tab, màn chào); logo vẫn là logo gốc (chưa có logo ITVINA).
+- Tên hiển thị **ITVINA** (tiêu đề tab, màn chào, manifest). Sidebar dùng **logo ITVINA** (`src/logo-itvina.png`, nền trắng để đọc được ở dark mode);
+  **bấm logo → danh sách task của tất cả dự án** (chế độ List). Favicon/icon PWA (`logo.png`, `icon.png`) là logo ITVINA đặt trên nền trắng.
 - Ngôn ngữ **English / Tiếng Việt / 中文** (Settings → Board → Language); lưu theo trình duyệt (Kanzo không có tài khoản).
 - Tự cập nhật bị tắt (xem ARCHITECTURE.md).

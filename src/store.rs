@@ -236,6 +236,27 @@ const MIGRATIONS: &[&str] = &[
          INSERT INTO events (kind, task_id, project_id, project, status_to)
          VALUES ('task.updated', new.id, new.project_id, (SELECT slug FROM projects WHERE id = new.project_id), new.status);
      END;",
+    // The tester's verdict (doing, done or failed) and a free note on how many times it failed.
+    // The deadline is a day now: the time of day goes.
+    "ALTER TABLE tasks ADD COLUMN test_status TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN test_failed_count TEXT NOT NULL DEFAULT '';
+     UPDATE tasks SET must_complete_at = substr(must_complete_at, 1, 10) WHERE length(must_complete_at) > 10;
+     DROP TRIGGER events_task_updated;
+     CREATE TRIGGER events_task_updated AFTER UPDATE ON tasks
+     WHEN old.status IS new.status AND (old.title IS NOT new.title OR old.description IS NOT new.description
+         OR old.tags IS NOT new.tags OR old.url IS NOT new.url OR old.human IS NOT new.human
+         OR old.project_id IS NOT new.project_id OR old.priority IS NOT new.priority
+         OR old.color IS NOT new.color OR old.finish_at IS NOT new.finish_at
+         OR old.dev_estimate IS NOT new.dev_estimate OR old.boss_estimate IS NOT new.boss_estimate
+         OR old.customer_pic IS NOT new.customer_pic OR old.requested_at IS NOT new.requested_at
+         OR old.issue_types IS NOT new.issue_types OR old.developers IS NOT new.developers
+         OR old.reporters IS NOT new.reporters
+         OR old.must_complete_at IS NOT new.must_complete_at OR old.estimate_done_at IS NOT new.estimate_done_at
+         OR old.helpers IS NOT new.helpers OR old.testers IS NOT new.testers
+         OR old.test_status IS NOT new.test_status OR old.test_failed_count IS NOT new.test_failed_count) BEGIN
+         INSERT INTO events (kind, task_id, project_id, project, status_to)
+         VALUES ('task.updated', new.id, new.project_id, (SELECT slug FROM projects WHERE id = new.project_id), new.status);
+     END;",
 ];
 
 /// A task's marking color, the background of its card; "" is none.
@@ -245,13 +266,15 @@ pub const TASK_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "
 const DEFAULT_ISSUE_TYPES: &str = "bug,feature,improvement,support";
 
 /// The extra fields a card can show on a line of its own; Settings picks them for the board and the list.
-pub const CARD_FIELDS: [&str; 13] = [
+pub const CARD_FIELDS: [&str; 15] = [
     "description",
     "issue_types",
     "developers",
     "reporters",
     "helpers",
     "testers",
+    "test_status",
+    "test_failed_count",
     "customer_pic",
     "requested_at",
     "dev_estimate",
@@ -260,6 +283,9 @@ pub const CARD_FIELDS: [&str; 13] = [
     "estimate_done_at",
     "finish_at",
 ];
+
+/// What a tester can say about a task, in their order.
+pub const TEST_STATUSES: [&str; 3] = ["doing", "done", "failed"];
 
 /// A wiki page's statuses, in their order.
 pub const WIKI_STATUSES: [&str; 4] = ["draft", "review", "published", "archived"];
@@ -372,7 +398,7 @@ pub struct Task {
     pub developers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reporters: Vec<String>,
-    /// The date it must be done by, `YYYY-MM-DDTHH:MM`.
+    /// The day it must be done by, `YYYY-MM-DD`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub must_complete_at: String,
     /// The date the team expects to be done, `YYYY-MM-DDTHH:MM`.
@@ -382,6 +408,12 @@ pub struct Task {
     pub helpers: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub testers: Vec<String>,
+    /// The tester's verdict: "", "doing", "done" or "failed".
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub test_status: String,
+    /// How many times it failed, with a note: free text.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub test_failed_count: String,
     pub status: String,
     pub position: f64,
     pub created_at: String,
@@ -505,12 +537,14 @@ pub struct ExtraPatch {
     pub estimate_done_at: Option<String>,
     pub helpers: Option<String>,
     pub testers: Option<String>,
+    pub test_status: Option<String>,
+    pub test_failed_count: Option<String>,
 }
 
 /// The extra fields, checked and cleaned, in the order of `EXTRA_COLUMNS`.
-type CleanExtra = [Option<String>; 13];
+type CleanExtra = [Option<String>; 15];
 
-const EXTRA_COLUMNS: [&str; 13] = [
+const EXTRA_COLUMNS: [&str; 15] = [
     "color",
     "finish_at",
     "dev_estimate",
@@ -524,6 +558,8 @@ const EXTRA_COLUMNS: [&str; 13] = [
     "estimate_done_at",
     "helpers",
     "testers",
+    "test_status",
+    "test_failed_count",
 ];
 
 /// The most a comment saved with a task edit (`update_task`'s `comment`) can hold: 16 KiB of
@@ -1044,7 +1080,7 @@ impl Store {
             t.url, t.escalated, t.priority, t.taken_by,
             t.color, t.finish_at, t.dev_estimate, t.boss_estimate, t.customer_pic, t.requested_at,
             t.issue_types, t.developers, t.reporters,
-            t.must_complete_at, t.estimate_done_at, t.helpers, t.testers
+            t.must_complete_at, t.estimate_done_at, t.helpers, t.testers, t.test_status, t.test_failed_count
         FROM tasks t JOIN projects p ON p.id = t.project_id";
 
     fn task_row(r: &Row) -> rusqlite::Result<Task> {
@@ -1065,6 +1101,8 @@ impl Store {
             estimate_done_at: r.get(25)?,
             helpers: list(26)?,
             testers: list(27)?,
+            test_status: r.get(28)?,
+            test_failed_count: r.get(29)?,
             id: r.get(0)?,
             project: r.get(1)?,
             title: r.get(2)?,
@@ -1475,7 +1513,7 @@ impl Store {
             })
             .transpose()?;
         let finish_at = extra.finish_at.as_deref().map(clean_datetime).transpose()?;
-        let must_complete_at = extra.must_complete_at.as_deref().map(clean_datetime).transpose()?;
+        let must_complete_at = extra.must_complete_at.as_deref().map(clean_day).transpose()?;
         let estimate_done_at = extra.estimate_done_at.as_deref().map(clean_datetime).transpose()?;
         let requested_at = extra
             .requested_at
@@ -1512,6 +1550,26 @@ impl Store {
             None => None,
         };
         let names = |n: &Option<String>| n.as_deref().map(|n| clean_names(n).join(","));
+        let test_status = extra
+            .test_status
+            .as_deref()
+            .map(|s| {
+                let s = s.trim().to_ascii_lowercase();
+                if s.is_empty() || TEST_STATUSES.contains(&s.as_str()) {
+                    Ok(s)
+                } else {
+                    Err(Error::Invalid(format!("unknown test status {s:?}; use one of: {}", TEST_STATUSES.join(", "))))
+                }
+            })
+            .transpose()?;
+        let test_failed_count = extra
+            .test_failed_count
+            .as_deref()
+            .map(|n| {
+                let n = n.trim().to_string();
+                if n.chars().count() > 500 { Err(Error::Invalid("the failed count note is 500 characters at most".into())) } else { Ok(n) }
+            })
+            .transpose()?;
         Ok([
             color,
             finish_at,
@@ -1526,6 +1584,8 @@ impl Store {
             estimate_done_at,
             names(&extra.helpers),
             names(&extra.testers),
+            test_status,
+            test_failed_count,
         ])
     }
 
@@ -1962,7 +2022,8 @@ const IMAGE_COUNT: &str = "(SELECT count(*) FROM images WHERE task_id = t.id)";
 /// Computed, never stored: reopening a task blocks what waits on it again, with nothing to keep in step.
 const WAITING: &str = "EXISTS (SELECT 1 FROM task_waits w JOIN tasks b ON b.id = w.waits_on_id
     WHERE w.task_id = t.id AND b.status <> 'done' AND b.status <> 'closed')";
-const QUALIFIERS: [&str; 27] = [
+const QUALIFIERS: [&str; 28] = [
+    "test",
     "helper",
     "tester",
     "due",
@@ -2033,7 +2094,7 @@ impl Filter {
         }
         // The people and the issue type too. Not comments: reading every comment made each
         // keystroke slow on a big board, and `comment:` still searches them.
-        text.push_str(" || ' ' || t.developers || ' ' || t.reporters || ' ' || t.customer_pic || ' ' || t.issue_types || ' ' || t.helpers || ' ' || t.testers");
+        text.push_str(" || ' ' || t.developers || ' ' || t.reporters || ' ' || t.customer_pic || ' ' || t.issue_types || ' ' || t.helpers || ' ' || t.testers || ' ' || t.test_status || ' ' || t.test_failed_count");
         format!("has_word({text}, {n})")
     }
 
@@ -2081,9 +2142,11 @@ impl Filter {
             ("finish", range) => format!("(t.finish_at <> '' AND {})", range_sql("substr(t.finish_at, 1, 10)", range, date)?),
             ("helper", word) => format!("has_word(t.helpers, {})", self.bind(word)),
             ("tester", word) => format!("has_word(t.testers, {})", self.bind(word)),
+            ("test", status) => format!("t.test_status = {}", self.bind(status)),
             ("due", range) => format!("(t.must_complete_at <> '' AND {})", range_sql("substr(t.must_complete_at, 1, 10)", range, date)?),
             ("eta", range) => format!("(t.estimate_done_at <> '' AND {})", range_sql("substr(t.estimate_done_at, 1, 10)", range, date)?),
             ("has" | "no", "helper") => "t.helpers <> ''".to_string(),
+            ("has" | "no", "test") => "t.test_status <> ''".to_string(),
             ("has" | "no", "tester") => "t.testers <> ''".to_string(),
             ("has" | "no", "due") => "t.must_complete_at <> ''".to_string(),
             ("has" | "no", "eta") => "t.estimate_done_at <> ''".to_string(),
@@ -2241,6 +2304,17 @@ struct Edit<'a> {
 }
 
 /// `YYYY-MM-DDTHH:MM`, from that, a space for the T, seconds, or a date alone (at 00:00). "" clears it.
+/// A day, `YYYY-MM-DD`; a time after it (an older value) is dropped.
+fn clean_day(text: &str) -> Result<String> {
+    let text = text.trim();
+    let day = if text.len() > 10 && text.is_char_boundary(10) && matches!(text.as_bytes()[10], b'T' | b' ') { &text[..10] } else { text };
+    if day.is_empty() || date(day).is_some() {
+        Ok(day.to_string())
+    } else {
+        Err(Error::Invalid(format!("{text:?} is not a date like 2026-12-31")))
+    }
+}
+
 fn clean_datetime(text: &str) -> Result<String> {
     let text = text.trim().replacen(' ', "T", 1);
     if text.is_empty() {
@@ -2525,7 +2599,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        assert_eq!((t.must_complete_at.as_str(), t.estimate_done_at.as_str()), ("2026-12-31T17:00", "2026-12-20T00:00"));
+        assert_eq!((t.must_complete_at.as_str(), t.estimate_done_at.as_str()), ("2026-12-31", "2026-12-20T00:00"), "the deadline is a day");
         assert_eq!((t.helpers.clone(), t.testers.clone()), (vec!["Minh".into(), "Hà".into()], vec!["Lan".into()]));
         assert_eq!(kinds(&s, before).len(), 1, "one edit, one event");
         assert!(s.update_task(a.id, extra(|e| e.must_complete_at = Some("soon".into()))).is_err());
@@ -2541,6 +2615,30 @@ mod tests {
         assert_eq!(ids("tester:lan"), [a.id]);
         assert_eq!(ids("no:tester"), [b.id]);
         assert_eq!(ids("Lan"), [a.id], "a plain word finds the people too");
+    }
+
+    #[test]
+    fn test_status_and_failed_count_are_saved_and_searched() {
+        let (_dir, s) = store();
+        let p = s.create_project("api", "", None).unwrap();
+        let a = s.create_task(p.id, "a", "").unwrap();
+        let b = s.create_task(p.id, "b", "").unwrap();
+        let t = s
+            .update_task(
+                a.id,
+                extra(|e| {
+                    e.test_status = Some("Failed".into());
+                    e.test_failed_count = Some(" 2 - login broke again ".into());
+                }),
+            )
+            .unwrap();
+        assert_eq!((t.test_status.as_str(), t.test_failed_count.as_str()), ("failed", "2 - login broke again"));
+        assert!(s.update_task(a.id, extra(|e| e.test_status = Some("maybe".into()))).is_err());
+        let ids = |q: &str| s.search(q, None).unwrap().iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids("test:failed"), [a.id]);
+        assert_eq!(ids("no:test"), [b.id]);
+        let t = s.update_task(a.id, extra(|e| e.test_status = Some("".into()))).unwrap();
+        assert_eq!(t.test_status, "", "cleared");
     }
 
     #[test]

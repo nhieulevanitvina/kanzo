@@ -320,7 +320,10 @@ function inline(s) {
   const link = (url, text) => keep(`<a href="${url}" target="_blank" rel="noopener">${text}</a>`);
   s = s
     .replace(/\u0000/g, "")
+    .replace(/\\`/g, () => keep("`"))
     .replace(/`([^`]+)`/g, (_, code) => keep(`<code>${code}</code>`))
+    // A backslash before a mark makes it plain text: how the editor saves a literal * or _.
+    .replace(/\\([*_~\[\]])/g, (_, mark) => keep(mark))
     // Only an image Kanzo saved, as a wiki page pastes one: nothing from elsewhere loads.
     .replace(/!\[([^\]]*)\]\((images\/[0-9a-f]{16}\.(?:png|jpg|gif|webp))\)/g, (_, alt, src) => keep(`<img src="./${src}" alt="${alt}" loading="lazy">`))
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:|file:\/\/\/)[^\s)\u0000]+)\)/g, (_, text, url) => link(url, emphasis(text)))
@@ -346,20 +349,65 @@ function tableCells(line) {
 const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 function markdown(src) {
-  const lines = escapeHtml(src.replace(/\r\n?/g, "\n")).split("\n");
+  return renderLines(escapeHtml(src.replace(/\r\n?/g, "\n")).split("\n"));
+}
+
+// The items of a list as nested lists: an item indented further than the one before it goes inside it.
+function nestedList(items) {
+  let i = 0;
+  const build = (level) => {
+    const type = items[i].type;
+    let html = `<${type}>`;
+    while (i < items.length && items[i].indent >= level) {
+      if (items[i].indent > level) {
+        html = html.endsWith("</li>") ? html.slice(0, -5) + build(items[i].indent) + "</li>" : html + build(items[i].indent);
+      } else if (items[i].type !== type) {
+        break;
+      } else {
+        html += items[i++].html;
+      }
+    }
+    return html + `</${type}>`;
+  };
+  let html = "";
+  while (i < items.length) html += build(items[i].indent);
+  return html;
+}
+
+// A line the editor wrote with a backslash before what would have made it a list, heading or quote.
+const LINE_START_ESCAPE = /^(\s*)\\(?=[#+\-:|]|&gt;|\d+[.)]\s)/;
+
+// Lines already escaped as HTML, as a string of blocks. A collapsible block holds more of them.
+function renderLines(lines) {
   const out = [];
   let para = [];
   let list = null;
-  const flushPara = () => { if (para.length) out.push(`<p>${inline(para.join("<br>"))}</p>`); para = []; };
+  const flushPara = () => {
+    if (para.length) out.push(`<p>${inline(para.map((l) => l.replace(LINE_START_ESCAPE, "$1")).join("<br>"))}</p>`);
+    para = [];
+  };
   const flushList = () => {
     if (!list) return;
-    out.push(`<${list.type}>${list.items.join("")}</${list.type}>`);
+    out.push(nestedList(list.items));
     list = null;
   };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     let m;
-    if ((m = line.match(/^\s*```/))) {
+    if ((m = line.match(/^\s*:::\s*collapse(?:\s+(.*?))?\s*$/))) {
+      // To the matching ":::"; one inside it opens another block. A fence hides the marks in it.
+      flushPara(); flushList();
+      const inner = [];
+      let depth = 1, fenced = false;
+      while (++i < lines.length) {
+        if (/^\s*```/.test(lines[i])) fenced = !fenced;
+        else if (!fenced && /^\s*:::\s*collapse(?:\s|$)/.test(lines[i])) depth++;
+        else if (!fenced && /^\s*:::\s*$/.test(lines[i]) && --depth === 0) break;
+        inner.push(lines[i]);
+      }
+      const title = m[1] ? inline(m[1]) : escapeHtml(tr("Details"));
+      out.push(`<details class="collapse"><summary>${title}</summary><div class="collapse-body">${renderLines(inner)}</div></details>`);
+    } else if ((m = line.match(/^\s*```/))) {
       flushPara(); flushList();
       const code = [];
       while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]);
@@ -381,15 +429,16 @@ function markdown(src) {
       while (i + 1 < lines.length && lines[i + 1].includes("|")) body.push(row("td", tableCells(lines[++i])));
       out.push(`<div class="table"><table><thead>${row("th", tableCells(line))}</thead>`
         + (body.length ? `<tbody>${body.join("")}</tbody>` : "") + "</table></div>");
-    } else if ((m = line.match(/^\s*(?:[-*+]|(\d+)[.)])\s+(.*)$/))) {
+    } else if ((m = line.match(/^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$/))) {
       flushPara();
-      const type = m[1] ? "ol" : "ul";
-      if (list && list.type !== type) flushList();
-      list = list || { type, items: [] };
-      const check = m[2].match(/^\[( |x|X)\]\s+(.*)$/);
-      list.items.push(check
+      const type = m[2] ? "ol" : "ul";
+      list = list || { items: [] };
+      // A tab counts as four spaces.
+      const indent = m[1].replace(/\t/g, "    ").length;
+      const check = m[3].match(/^\[( |x|X)\]\s+(.*)$/);
+      list.items.push({ type, indent, html: check
         ? `<li class="check"><input type="checkbox" disabled ${check[1] === " " ? "" : "checked"}> ${inline(check[2])}</li>`
-        : `<li>${inline(m[2])}</li>`);
+        : `<li>${inline(m[3])}</li>` });
     } else if ((m = line.match(/^&gt;\s?(.*)$/))) {
       flushPara(); flushList();
       const quote = [m[1]];
@@ -401,7 +450,8 @@ function markdown(src) {
     } else if (line.trim() === "") {
       flushPara(); flushList();
     } else if (list && /^\s{2,}\S/.test(line)) {
-      list.items[list.items.length - 1] = list.items[list.items.length - 1].replace(/<\/li>$/, ` ${inline(line.trim())}</li>`);
+      const last = list.items[list.items.length - 1];
+      last.html = last.html.replace(/<\/li>$/, ` ${inline(line.trim())}</li>`);
     } else {
       flushList();
       para.push(line);
@@ -858,6 +908,16 @@ function isList() {
 }
 
 // Only the view on screen is rendered: every refresh would otherwise build both.
+// The logo goes back to every project's tasks, as a list.
+$("#brand").addEventListener("click", (e) => {
+  e.preventDefault();
+  if (state.task) closeTask();
+  localStorageSet("kanzo.view", "list");
+  state.layout = "";
+  if (state.project === "all" && state.on === "local" && !(typeof wiki !== "undefined" && wiki.on)) render();
+  else setProject("all", "local");
+});
+
 $("#view").addEventListener("click", () => {
   localStorageSet("kanzo.view", isList() ? "" : "list");
   state.layout = "";
@@ -1008,11 +1068,11 @@ const inRange = (side) => (v) => {
   const ends = v.split("..");
   return ends.length > 1 ? ends.length === 2 && ends.every(side) : side(v.replace(/^(>=|<=|>|<)/, ""));
 };
-const isField = (v) => ["description", "priority", "tags", "url", "comments", "images", "type", "developer", "reporter", "pic", "color", "finish", "requested", "estimate", "helper", "tester", "due", "eta"].includes(v);
+const isField = (v) => ["description", "priority", "tags", "url", "comments", "images", "type", "developer", "reporter", "pic", "color", "finish", "requested", "estimate", "helper", "tester", "test", "due", "eta"].includes(v);
 const isPriority = (v) => /^p?[0-3]$/.test(v);
 // What the server takes as each qualifier's value: anything else makes it a plain word.
 const QUALIFIERS = new Map([
-  ["helper", anyText], ["tester", anyText], ["due", inRange(isDate)], ["eta", inRange(isDate)],
+  ["helper", anyText], ["tester", anyText], ["test", anyText], ["due", inRange(isDate)], ["eta", inRange(isDate)],
   ["type", anyText], ["developer", anyText], ["reporter", anyText], ["pic", anyText], ["color", anyText],
   ["finish", inRange(isDate)], ["requested", inRange(isDate)],
   ["tag", anyText], ["status", anyText], ["project", anyText], ["title", anyText], ["description", anyText],
@@ -1105,7 +1165,8 @@ const TASK_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple
 const EXTRA_FIELDS = [
   ["description", "Description"],
   ["issue_types", "Issue type"], ["developers", "Developer"], ["reporters", "Reporter"], ["helpers", "Help people"],
-  ["testers", "Tester"], ["customer_pic", "Customer PIC"],
+  ["testers", "Tester"], ["test_status", "Tester test status"], ["test_failed_count", "Tester test failed count"],
+  ["customer_pic", "Customer PIC"],
   ["requested_at", "Customer request date"], ["dev_estimate", "Dev estimate"], ["boss_estimate", "Boss estimate"],
   ["must_complete_at", "Must complete date"], ["estimate_done_at", "Estimate done date"], ["finish_at", "Finish date"],
 ];
@@ -1123,6 +1184,8 @@ function overdue(deadline, t) {
   if (t.status === "done" || t.status === "closed" || t.finish_at) return false;
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
+  // A deadline that is a day runs to the end of that day.
+  if (deadline.length === 10) return deadline < `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   return deadline < `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
@@ -1141,6 +1204,8 @@ function extraLine(t, view) {
     else if (field === "reporters") value.forEach((v) => chip(field, v, "rename"));
     else if (field === "helpers") value.forEach((v) => chip(field, v, "human"));
     else if (field === "testers") value.forEach((v) => chip(field, v, "check"));
+    else if (field === "test_status") chip(field, tr(value), "check", `test-${value}`);
+    else if (field === "test_failed_count") chip(field, value, "waits");
     else if (field === "must_complete_at") chip(field, shortDate(value), "calendar", overdue(value, t) ? "overdue" : "");
     else if (field === "estimate_done_at") chip(field, shortDate(value), "clock");
     else if (field === "customer_pic") value.forEach((v) => chip(field, v, "building"));
@@ -1463,7 +1528,7 @@ function dropFresh() {
 window.addEventListener("pagehide", () => {
   const active = document.activeElement;
   const fields = !panelTask ? null
-    : active === $("#p-desc") && active.value.trim() !== panelTask.description ? { description: active.value }
+    : descEditor.focused() && descEditor.value().trim() !== panelTask.description ? { description: descEditor.value() }
     : active === $("#p-tags") && cleanTags(active.value).join() !== panelTask.tags.join() ? { tags: cleanTags(active.value).join() }
     : null;
   if (fields) {
@@ -1599,7 +1664,8 @@ async function refreshTask() {
   // Never overwrite what is being picked.
   if (state.menu !== PROJECT_PICK_MENU) renderProjectPick(task);
   for (const [field, value] of [[$("#p-title"), task.title], [$("#p-desc"), task.description], [$("#p-tags"), task.tags.join(", ")], [$("#p-url"), task.url || ""], [$("#p-waits"), panelWaits]]) {
-    if (document.activeElement !== field) { field.value = value; fit(field); }
+    // What is being typed in the description stays: the editor is not the textarea.
+    if (document.activeElement !== field && !(field === $("#p-desc") && descEditor.focused())) { field.value = value; fit(field); }
   }
   showDesc();
   const status = $("#p-status");
@@ -1744,7 +1810,7 @@ function setPanelWidth(width, save) {
   panel.style.setProperty("--panel-width", width);
   if (!save) return;
   localStorageSet("kanzo.panelWidth", width);
-  [$("#p-title"), $("#p-desc"), $("#p-comment")].forEach(fit);
+  [$("#p-title"), $("#p-comment")].forEach(fit);
 }
 
 setPanelWidth(localStorageGet("kanzo.panelWidth") || "");
@@ -1762,7 +1828,7 @@ $("#p-edge").addEventListener("pointerdown", (down) => {
 
 $("#p-close").addEventListener("click", closeTask);
 $("#p-key").addEventListener("click", () => { if (panelTask) copyKey(key(panelTask)); });
-for (const field of [$("#p-title"), $("#p-desc")]) field.addEventListener("input", () => fit(field));
+$("#p-title").addEventListener("input", () => fit($("#p-title")));
 
 $("#p-title").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); closeTask(); }
@@ -1776,36 +1842,42 @@ $("#p-title").addEventListener("blur", (e) => {
   else { e.target.value = panelTask.title; fit(e.target); }
 });
 
-$("#p-desc").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); closeTask(); }
-  else if (e.key === "Escape") leaveField(e);
-});
-$("#p-desc").addEventListener("blur", (e) => {
-  if (panelTask && e.target.value.trim() !== panelTask.description) patchTask({ description: e.target.value });
-  showDesc();
+// The description is written in the editor, which keeps the Markdown in #p-desc.
+const descEditor = mdEditor($("#p-desc"), {
+  placeholder: tr("Add a description"),
+  fit,
+  onKeydown: (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); closeTask(); }
+    else if (e.key === "Escape") { e.preventDefault(); leaveField(e); }
+  },
+  onBlur: () => {
+    const text = descEditor.value();
+    if (panelTask && text.trim() !== panelTask.description) patchTask({ description: text });
+    showDesc();
+  },
+  // A picture goes with the task, as a thumbnail below the text.
+  onImages: (images) => attachImages(images, false),
 });
 
-// Empty, the textarea stays, so its placeholder has something to click.
+// Empty, the editor stays, so its placeholder has something to click.
 function showDesc() {
   const desc = $("#p-desc"), view = $("#p-desc-view");
-  const editing = document.activeElement === desc || !desc.value.trim();
-  desc.hidden = !editing;
+  const editing = descEditor.focused() || !desc.value.trim();
+  descEditor.root.hidden = !editing;
   view.hidden = editing;
-  // Hidden, it measured 0, as it does when the task before this one had a description.
-  if (editing) fit(desc);
+  if (editing) { if (!descEditor.focused()) descEditor.load(desc.value); }
   else view.innerHTML = markdown(desc.value);
 }
 
 function editDesc() {
-  const desc = $("#p-desc");
   $("#p-desc-view").hidden = true;
-  desc.hidden = false;
-  fit(desc);
-  desc.focus();
+  descEditor.root.hidden = false;
+  descEditor.load($("#p-desc").value);
+  descEditor.focus();
 }
 
-// A click on a link opens it instead of editing.
-$("#p-desc-view").addEventListener("mousedown", (e) => { if (e.target.closest("a")) e.preventDefault(); });
+// A click on a link opens it instead of editing, and a click on a block's title opens or closes it.
+$("#p-desc-view").addEventListener("mousedown", (e) => { if (e.target.closest("a, summary")) e.preventDefault(); });
 $("#p-desc-view").addEventListener("focus", editDesc);
 
 $("#p-status").addEventListener("change", (e) => patchTask({ status: e.target.value }));
@@ -1853,7 +1925,7 @@ function renderPending() {
   $("#p-send").disabled = !$("#p-comment").value.trim() && !pending.length;
 }
 
-for (const field of [$("#p-title"), $("#p-desc"), $("#p-comment")]) {
+for (const field of [$("#p-title"), $("#p-comment")]) {
   field.addEventListener("paste", (e) => {
     const images = imagesIn(e.clipboardData);
     if (!images.length) return;
@@ -1934,6 +2006,7 @@ for (const input of panel.querySelectorAll("[data-extra]")) {
     const value = clean(input.value);
     // datetime-local may say 17:30:00; the task keeps minutes.
     const saved = extraText(panelTask, field);
+    if (input.tagName === "SELECT") { if (value !== saved) patchTask({ [field]: value }); return; }
     if (value.slice(0, 16) !== saved.slice(0, 16)) patchTask({ [field]: value });
     else input.value = saved;
   };
@@ -1943,6 +2016,7 @@ for (const input of panel.querySelectorAll("[data-extra]")) {
   });
   input.addEventListener("blur", save);
   // A date picker's pick is a change, without leaving the field.
+  if (input.tagName === "SELECT") input.addEventListener("change", save);
   if (input.type === "date" || input.type === "datetime-local") input.addEventListener("change", () => { if (document.activeElement !== input) save(); });
 }
 
@@ -2128,7 +2202,7 @@ const FILTER_TEXT = [["reporter", "Reporter"], ["developer", "Developer"], ["hel
                      ["pic", "Customer PIC"], ["tag", "Tag"]];
 const FILTER_DATES = [["due", "Must complete date"], ["eta", "Estimate done date"], ["finish", "Finish date"],
                       ["requested", "Customer request date"], ["created", "Created"]];
-const FILTER_KEYS = [...FILTER_TEXT.map(([k]) => k), ...FILTER_DATES.map(([k]) => k), "type", "status", "priority", "color"];
+const FILTER_KEYS = [...FILTER_TEXT.map(([k]) => k), ...FILTER_DATES.map(([k]) => k), "type", "test", "status", "priority", "color"];
 const queryParts = (q) => q.match(/(?:[^\s"]+|"[^"]*"?)+/g) || [];
 const quoteValue = (v) => (/\s/.test(v) ? `"${v}"` : v);
 const dayText = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -2205,6 +2279,7 @@ function buildFilterForm() {
     el("div", { class: "filter-grid" },
       ...FILTER_TEXT.map(([key, label]) => field(label, el("input", { class: "field", "data-filter": key, autocomplete: "off", spellcheck: "false" }))),
       field("Issue type", select("type", board.issue_types.map((t) => [t]))),
+      field("Tester test status", select("test", ["doing", "done", "failed"].map((s) => [s, tr(s)]))),
       field("Status", select("status", board.statuses.map((s) => [s, tr(s)]))),
       field("Priority", select("priority", ["P0", "P1", "P2", "P3"].map((p) => [p]))),
       field("Marking color", select("color", TASK_COLORS.map((c) => [c, tr(c)])))),
@@ -2884,7 +2959,7 @@ function walkStatic() {
   if (!DICT) return;
   document.documentElement.lang = LANG === "zh-cn" ? "zh-CN" : LANG;
   for (const node of document.body.querySelectorAll("*")) {
-    for (const attr of ["title", "aria-label", "placeholder"]) {
+    for (const attr of ["title", "aria-label", "placeholder", "data-placeholder"]) {
       const value = node.getAttribute(attr);
       if (value && DICT[value]) node.setAttribute(attr, DICT[value]);
     }

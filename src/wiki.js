@@ -505,55 +505,48 @@ function renderWikiPage() {
     if (now.join(",") !== page.tags.join(",")) save({ tags: now.join(", ") }); else tags.value = page.tags.join(", ");
   });
 
-  const desc = el("textarea", { class: "inline desc-input", rows: "6", placeholder: tr("Write the page (Markdown). Paste or drop images.") });
+  const desc = el("textarea", { class: "inline desc-input", rows: "6", "aria-label": tr("Page text") });
   desc.value = page.description;
+  const editor = mdEditor(desc, {
+    placeholder: tr("Write the page. Paste or drop images."),
+    fit,
+    onKeydown: (e) => {
+      if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); e.stopPropagation(); editor.blur(); }
+    },
+    onBlur: () => {
+      const text = editor.value();
+      if (text.trim() !== page.description) save({ description: text }); else show();
+    },
+    onImages: (images) => insertImages(images),
+  });
   // Reading is plain: a click or a selection never edits, so the text can be copied. The Edit
   // button, or a double click on the text, starts editing; an empty page starts in it.
   const view = el("div", { class: "md desc-view wiki-read", title: tr("Double-click to edit") });
   const editButton = el("button", { type: "button", class: "btn wiki-edit-toggle" });
   const copyButton = el("button", { type: "button", class: "btn", title: tr("Copy the page as text") }, icon("copy"), tr("Copy"));
   const show = () => {
-    const editing = document.activeElement === desc || !desc.value.trim();
-    desc.hidden = !editing;
+    const editing = editor.focused() || !desc.value.trim();
+    editor.root.hidden = !editing;
     view.hidden = editing;
     editButton.replaceChildren(icon(editing ? "check" : "rename"), editing ? tr("Done") : tr("Edit"));
-    if (editing) fit(desc); else view.innerHTML = markdown(desc.value);
+    if (editing) { if (!editor.focused()) editor.load(desc.value); } else view.innerHTML = markdown(desc.value);
   };
-  function editDescription() { view.hidden = true; desc.hidden = false; fit(desc); desc.focus(); show(); }
+  function editDescription() { view.hidden = true; editor.root.hidden = false; editor.load(desc.value); editor.focus(); show(); }
   // Pressing a button must not take the focus from the text, or leaving it would save first and then reopen.
   for (const b of [editButton, copyButton]) b.addEventListener("mousedown", (e) => e.preventDefault());
-  editButton.addEventListener("click", () => { if (document.activeElement === desc) desc.blur(); else editDescription(); });
+  editButton.addEventListener("click", () => { if (editor.focused()) editor.blur(); else editDescription(); });
   copyButton.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(desc.value); toast(tr("Copied")); } catch { toast(tr("Can't copy here; select the text and copy it")); }
+    try { await navigator.clipboard.writeText(editor.value()); toast(tr("Copied")); } catch { toast(tr("Can't copy here; select the text and copy it")); }
   });
   view.addEventListener("dblclick", (e) => { if (!e.target.closest("a")) editDescription(); });
-  desc.addEventListener("input", () => fit(desc));
-  desc.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); e.stopPropagation(); desc.blur(); }
-  });
-  desc.addEventListener("blur", () => {
-    if (desc.value.trim() !== page.description) save({ description: desc.value }); else show();
-  });
   // An image goes in the text where the caret is, as Markdown the page shows.
   const insertImages = async (images) => {
     for (const image of images) {
-      try {
-        const file = await uploadImage(image);
-        const at = desc.selectionStart ?? desc.value.length;
-        const text = `![image](images/${file})`;
-        desc.value = desc.value.slice(0, at) + (at && desc.value[at - 1] !== "\n" ? "\n" : "") + text + "\n" + desc.value.slice(desc.selectionEnd ?? at);
-        fit(desc);
-      } catch (err) { toast(err.message); }
+      try { editor.insertImage(await uploadImage(image)); } catch (err) { toast(err.message); }
     }
-    desc.focus();
+    editor.focus();
   };
-  desc.addEventListener("paste", (e) => {
-    const images = imagesIn(e.clipboardData);
-    if (!images.length) return;
-    e.preventDefault();
-    insertImages(images);
-  });
-  const section = el("div", { class: "section wiki-text" }, el("div", { class: "wiki-text-bar" }, editButton, copyButton), desc, view);
+  const section = el("div", { class: "section wiki-text" }, el("div", { class: "wiki-text-bar" }, editButton, copyButton), editor.root, view);
   section.addEventListener("dragover", (e) => {
     if (!e.dataTransfer || ![...e.dataTransfer.types].includes("Files")) return;
     e.preventDefault();

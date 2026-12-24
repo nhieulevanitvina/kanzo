@@ -58,7 +58,12 @@ aside {
   display: flex; flex-direction: column; min-height: 0; padding: 12px 8px;
 }
 .brand { font-weight: 600; font-size: 17px; padding: 4px 10px 16px; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
-.brand img { width: 28px; height: 28px; margin: -4px 0; }
+.brand-link { display: flex; align-items: center; border-radius: 10px; margin: -6px 0; padding: 2px 4px; text-decoration: none; }
+.brand-link:hover, .brand-link:focus-visible { background: var(--hover); }
+/* The logo is dark on clear: it sits on a light plate so it reads on the dark theme too. */
+.brand img { height: 34px; width: auto; display: block; border-radius: 8px; background: #fff; padding: 2px 6px; }
+.rail .brand-link { padding: 0; }
+.rail .brand img { height: 26px; width: 26px; object-fit: cover; object-position: left center; padding: 2px; }
 .brand .ghost { width: auto; margin: -6px 0 -6px auto; padding: 6px; color: var(--muted); }
 .brand .ghost:hover, .brand .ghost:focus-visible { color: var(--text); }
 .brand .ghost + .ghost { margin-left: 0; }
@@ -345,6 +350,10 @@ html:not([data-hide~="waiting"]) .card.waiting:not(:hover) { opacity: .6; }
 .tags.extra .tag { gap: 4px; }
 .tags.extra .tag .icon svg { width: 12px; height: 12px; opacity: .75; }
 .tags.extra .extra-finish_at { color: #2f9e44; }
+.tags.extra .tag.test-doing { color: #b7791f; }
+.tags.extra .tag.test-done { color: #2f9e44; }
+.tags.extra .tag.test-failed { color: var(--danger); background: var(--danger-bg); box-shadow: none; }
+.panel select.inline { width: auto; max-width: 100%; }
 .tags.extra .tag.overdue { color: var(--danger); background: var(--danger-bg); box-shadow: none; }
 .menu .swatch.none { box-shadow: inset 0 0 0 1px var(--border); }
 .tag.type, .tags.extra .tag.type { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); box-shadow: none; }
@@ -401,6 +410,8 @@ html:not([data-hide~="waiting"]) .card.waiting:not(:hover) { opacity: .6; }
 }
 .panel .inline:hover, .panel .inline:focus { background: var(--hover); }
 .panel .desc-view { cursor: text; }
+.panel .md-surface, .wiki-page .md-surface { white-space: normal; }
+.wiki-page .md-surface { font-size: 15px; line-height: 1.65; min-height: 160px; }
 .panel .title-input { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
 .props { display: grid; grid-template-columns: 96px 1fr; gap: 8px 12px; align-items: center; color: var(--muted); }
 .props select { width: auto; padding: 4px 30px 4px 12px; border-radius: 99px; text-transform: capitalize; }
@@ -491,6 +502,36 @@ html:not([data-hide~="waiting"]) .card.waiting:not(:hover) { opacity: .6; }
 .md th, .md td { border: 1px solid var(--active); padding: 4px 10px; text-align: left; vertical-align: top; }
 .md th { background: var(--code); font-weight: 600; }
 .md a { color: var(--link); }
+.md ul ul, .md ul ol, .md ol ul, .md ol ol { margin: .2em 0 .2em; }
+.md li.check input { margin-right: 4px; }
+.md details.collapse { margin: 0 0 .6em; border: 1px solid var(--active); border-radius: 10px; overflow: hidden; }
+.md details.collapse > summary { cursor: pointer; padding: 7px 12px; font-weight: 600; background: var(--code); list-style: none; display: flex; align-items: center; gap: 8px; user-select: none; }
+.md details.collapse > summary::-webkit-details-marker { display: none; }
+.md details.collapse > summary::before { content: "▸"; color: var(--muted); transition: transform .12s; }
+.md details.collapse[open] > summary::before { transform: rotate(90deg); }
+.md details.collapse[open] > summary { border-bottom: 1px solid var(--active); }
+.md details.collapse > .collapse-body { padding: 10px 12px 2px; }
+/* The editor: what is typed shows as it will read; the toolbar sits above it while it has the focus. */
+.md-editor { border-radius: 12px; }
+.md-editor:not(:focus-within) .md-toolbar { display: none; }
+.md-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px; margin-bottom: 6px; border-radius: 12px; background: var(--field); border: 1px solid var(--border); position: sticky; top: 0; z-index: 2; }
+.md-tool { border: 0; background: none; border-radius: 8px; min-width: 28px; height: 28px; padding: 0 6px; font-size: 13px; cursor: pointer; color: var(--text); }
+.md-tool:hover:not(:disabled) { background: var(--hover); }
+.md-tool:disabled { opacity: .35; cursor: default; }
+.md-tool[data-tool=b] { font-weight: 800; } .md-tool[data-tool=i] { font-style: italic; } .md-tool[data-tool=s] { text-decoration: line-through; }
+.md-tool[aria-pressed=true] { background: var(--active); }
+.md-gap { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+.md-surface { outline: none; min-height: 90px; padding: 6px 10px; margin: -6px -10px; border-radius: 10px; width: calc(100% + 20px); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.md-surface:hover, .md-surface:focus { background: var(--hover); }
+.md-surface.is-empty::before { content: attr(data-placeholder); color: var(--faint); position: absolute; pointer-events: none; }
+.md-surface .collapse { margin: 0 0 .6em; border: 1px dashed var(--faint); border-radius: 10px; overflow: hidden; }
+.md-surface .collapse-title { font-weight: 600; padding: 6px 12px 6px 28px; background: var(--code); position: relative; }
+.md-surface .collapse-title::before { content: "▾"; position: absolute; left: 11px; color: var(--muted); }
+.md-surface .collapse-body { padding: 8px 12px 2px; }
+.md-surface .table { overflow-x: auto; }
+.md-surface th, .md-surface td { min-width: 60px; }
+.md-surface img { cursor: default; }
+.md-editor.is-raw .md-surface { display: none; }
 .md img { max-width: 100%; border-radius: 10px; display: block; margin: 6px 0; }
 
 /* The wiki: it takes the board's place in main, its sidebar part sits under the projects. */
@@ -742,8 +783,7 @@ html:not(.ready) aside { visibility: hidden; }
 <button class="ghost" id="mobile-menu" aria-label="Menu" title="Show or hide the menu" aria-expanded="false"><span class="icon" data-icon="menu"></span></button>
 <aside>
   <div class="brand">
-    <img src="logo.png" alt="">
-    ITVINA
+    <a class="brand-link" id="brand" href="#all" title="ITVINA: all tasks" aria-label="ITVINA, all tasks"><img src="logo-itvina.png" alt="ITVINA"></a>
     <button class="ghost" id="search-open" title="Search (/ or ⌘K)" aria-label="Search tasks"><span class="icon" data-icon="search"></span></button>
     <button class="ghost" id="rail" title="Toggle the sidebar" aria-label="Toggle the sidebar"><span class="icon" data-icon="sidebar"></span></button>
   </div>
@@ -813,11 +853,13 @@ html:not(.ready) aside { visibility: hidden; }
       <div>Reporter <span><input class="inline" id="p-reporters" data-extra="reporters" placeholder="Who reported it" autocomplete="off" spellcheck="false"></span></div>
       <div>Help people <span><input class="inline" id="p-helpers" data-extra="helpers" placeholder="Who helps finish it" autocomplete="off" spellcheck="false"></span></div>
       <div>Tester <span><input class="inline" id="p-testers" data-extra="testers" placeholder="Who tests it" autocomplete="off" spellcheck="false"></span></div>
+      <div>Tester test status <span><select class="inline" id="p-test-status" data-extra="test_status" aria-label="Tester test status"><option value="">–</option><option value="doing">doing</option><option value="done">done</option><option value="failed">failed</option></select></span></div>
+      <div>Tester test failed count <span><input class="inline" id="p-test-failed-count" data-extra="test_failed_count" placeholder="Like 2, then a note" autocomplete="off" spellcheck="false"></span></div>
       <div>Customer PIC <span><input class="inline" id="p-customer-pic" data-extra="customer_pic" placeholder="Who asked, on the customer's side" autocomplete="off" spellcheck="false"></span></div>
       <div>Requested <span><input class="inline date-input" id="p-requested-at" data-extra="requested_at" type="date" aria-label="Customer request date"></span></div>
       <div>Dev estimate <span><input class="inline" id="p-dev-estimate" data-extra="dev_estimate" placeholder="Like 3h or 2 days" autocomplete="off" spellcheck="false"></span></div>
       <div>Boss estimate <span><input class="inline" id="p-boss-estimate" data-extra="boss_estimate" placeholder="Like 1 day" autocomplete="off" spellcheck="false"></span></div>
-      <div>Must complete date <span><input class="inline date-input" id="p-must-complete-at" data-extra="must_complete_at" type="datetime-local" aria-label="Must complete date"></span></div>
+      <div>Must complete date <span><input class="inline date-input" id="p-must-complete-at" data-extra="must_complete_at" type="date" aria-label="Must complete date"></span></div>
       <div>Estimate done date <span><input class="inline date-input" id="p-estimate-done-at" data-extra="estimate_done_at" type="datetime-local" aria-label="Estimate done date"></span></div>
       <div>Finish date <span><input class="inline date-input" id="p-finish-at" data-extra="finish_at" type="datetime-local" aria-label="Finish date"></span></div>
     </div>
@@ -971,6 +1013,7 @@ html:not(.ready) aside { visibility: hidden; }
 
 <div class="offline" id="offline" hidden>Board not reachable — is kanzo running?</div>
 
+<script src="editor.js"></script>
 <script src="app.js"></script>
 <script src="wiki.js"></script>
 </body>
