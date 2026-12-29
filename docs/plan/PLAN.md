@@ -28,6 +28,11 @@ link "All releases" trỏ repo của chúng tôi.
 - Logo ITVINA ở sidebar (bấm → List all projects); favicon/icon PWA tự tạo từ logo; manifest đổi tên ITVINA.
 - Kiểm thử: `cargo test` 180 pass; test giao diện `kanzo-shots/t3.mjs` (round-trip Markdown, gõ phím thật, list/Tab, collapse, wiki, trường mới, logo) all pass.
 
+**Đợt 4 (2026-12-29, nhánh `feature/task-fields-config`, đã gộp vào `main`)**
+- Sửa editor: gõ `n`/`f`/`h`/`/` trong ô mô tả không còn tạo task mới hay nhảy ô; không nhảy cuộn; không mất chữ khi lưu; đúng với bộ gõ tiếng Việt. Wiki cũng vậy.
+- Field mới: Developer status, Link ID, Document link (migration 22). Nhân viên và Issue type chọn 1.
+- Cấu hình danh sách và định dạng ngày trong Settings → Task fields; chọn task phụ thuộc từ danh sách.
+
 ## 2. Việc tiếp theo (đề xuất, chưa được duyệt)
 
 Ưu tiên cao
@@ -48,7 +53,8 @@ Cải tiến có thể làm
 
 ## 3. Quyết định đã chốt (đừng hỏi lại)
 - Wiki có status riêng (draft/review/published/archived); không kanban; danh mục độc lập project; agent **không** truy cập wiki.
-- Developer/Reporter (và Helper/Tester) nhiều người, kiểu tag. Issue type chọn từ danh sách người dùng tự định nghĩa.
+- Developer, Reporter, Helper, Tester: mỗi ô **1 người**, chọn từ danh sách nhân viên chung. Issue type: **1**, chọn từ danh sách. (Đổi ngày 2026-12-29, trước đó là nhiều.)
+- Created/Updated do hệ thống ghi, không sửa tay. Link ID nhập tự do.
 - Tìm thường không tìm comment và không tìm wiki (cho nhẹ); các trường mới được tìm.
 - Description card: tuỳ chọn theo view, mặc định tắt; Finish date giữ nguyên là "ngày hoàn thành thực tế", 2 ngày mới là trường riêng.
 - "Người tạo task" = trường Reporter (không có tài khoản người dùng).

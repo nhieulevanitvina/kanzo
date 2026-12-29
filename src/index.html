@@ -375,6 +375,18 @@ html:not([data-hide~="waiting"]) .card.waiting:not(:hover) { opacity: .6; }
 .type-field .tag:hover { opacity: .85; }
 .type-field .hint { color: var(--faint); font-size: 12px; }
 .panel .date-input { width: auto; }
+.panel .props select[data-extra] { text-transform: none; max-width: 100%; }
+#p-tag-options:not(:empty) { margin-top: 8px; }
+#settings-lists { display: contents; }
+.wait-link { display: inline-flex; align-items: center; max-width: 100%; }
+.wait-link .tag { min-width: 0; }
+.wait-link .ghost { width: auto; padding: 4px; color: var(--faint); flex: none; }
+.wait-link .ghost:hover { color: var(--danger); }
+.wait-link .ghost .icon svg { width: 12px; height: 12px; }
+.link-field { display: flex; align-items: center; gap: 14px; }
+.link-field a { color: var(--link); font-size: 12px; flex: none; }
+.tags.extra .tag a { color: var(--link); text-decoration: none; }
+.tags.extra .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .card-fields { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
 .card-fields th, .card-fields td { padding: 8px 4px; border-top: 1px solid var(--border); text-align: left; }
 .card-fields th { color: var(--faint); font-weight: 500; font-size: 12px; }
@@ -513,7 +525,7 @@ html:not([data-hide~="waiting"]) .card.waiting:not(:hover) { opacity: .6; }
 .md details.collapse > .collapse-body { padding: 10px 12px 2px; }
 /* The editor: what is typed shows as it will read; the toolbar sits above it while it has the focus. */
 .md-editor { border-radius: 12px; }
-.md-editor:not(:focus-within) .md-toolbar { display: none; }
+.md-editor:not(.is-active) .md-toolbar { display: none; }
 .md-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px; margin-bottom: 6px; border-radius: 12px; background: var(--field); border: 1px solid var(--border); position: sticky; top: 0; z-index: 2; }
 .md-tool { border: 0; background: none; border-radius: 8px; min-width: 28px; height: 28px; padding: 0 6px; font-size: 13px; cursor: pointer; color: var(--text); }
 .md-tool:hover:not(:disabled) { background: var(--hover); }
@@ -802,7 +814,7 @@ html:not(.ready) aside { visibility: hidden; }
     <span class="query" id="filter-box" hidden><span class="query-mirror" aria-hidden="true"><span></span></span><input type="search" id="filter" placeholder="Filter board" title="Show only the tasks that match, like tag:bug or -status:done (f)" aria-label="Filter the board" autocomplete="off" spellcheck="false"></span>
     <span id="list-tools" hidden>
       <label class="pick"><span aria-hidden="true">Sort by</span><select class="field" id="list-sort" aria-label="Sort by"><option value="">Board order</option><option value="updated_at">Updated</option><option value="created_at">Created</option><option value="title">Title</option><option value="priority">Priority</option><option value="finish_at">Finish date</option><option value="id">ID</option></select></label>
-      <label class="pick"><span aria-hidden="true">Group by</span><select class="field" id="list-group" aria-label="Group by"><option value="">None</option><option value="status">Status</option><option value="project">Project</option><option value="priority">Priority</option><option value="tags">Tag</option><option value="issue_types">Issue type</option><option value="developers">Developer</option></select></label>
+      <label class="pick"><span aria-hidden="true">Group by</span><select class="field" id="list-group" aria-label="Group by"><option value="">None</option><option value="status">Status</option><option value="project">Project</option><option value="priority">Priority</option><option value="tags">Tag</option><option value="issue_types">Issue type</option><option value="developers">Developer</option><option value="developer_status">Developer status</option></select></label>
     </span>
     <button class="ghost" id="view" title="Show as a list" aria-label="Show as a list" aria-pressed="false" hidden><span class="icon" data-icon="list"></span></button>
     <button class="ghost" id="human-only" title="Show only human tasks (h)" aria-label="Show only human tasks" aria-pressed="false" hidden><span class="icon" data-icon="human"></span></button>
@@ -839,22 +851,25 @@ html:not(.ready) aside { visibility: hidden; }
     <div class="props">
       Status <span><select class="field" id="p-status"></select></span>
       <div data-prop="priority">Priority <span><select class="field" id="p-priority"><option value="">No priority</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></span></div>
-      <div data-prop="tags">Tags <span><input class="inline" id="p-tags" placeholder="Add tags, like bug, ui" autocomplete="off" spellcheck="false"></span></div>
-      <div data-prop="url">URL <span><input class="inline" id="p-url" type="url" placeholder="Add a link, like a pull request" autocomplete="off" spellcheck="false"></span></div>
+      <div data-prop="tags">Tags <span><input class="inline" id="p-tags" placeholder="Add tags, like bug, ui" autocomplete="off" spellcheck="false"><span class="type-field" id="p-tag-options" role="group" aria-label="Tags"></span></span></div>
+      <div data-prop="url">URL <span><input class="inline" id="p-url" type="url" list="url-options" placeholder="Add a link, like a pull request" autocomplete="off" spellcheck="false"><datalist id="url-options"></datalist></span></div>
       <div data-prop="human">Human <span class="human-field"><label class="switch"><input type="checkbox" id="p-human" aria-label="Human task"><span></span></label><span class="hint">Agents skip it</span></span></div>
-      <div data-prop="waiting">Waits on <span><span class="waits-field"><input class="inline" id="p-waits" placeholder="Type to find a task, or api#12" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="p-waits-list" aria-expanded="false"><span class="results suggest" id="p-waits-list" role="listbox" hidden></span></span><span class="links" id="p-waits-links"></span></span></div>
+      <div data-prop="waiting">Waits on <span><span class="waits-field"><input class="inline" id="p-waits" placeholder="Pick a task, or type to find one" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="p-waits-list" aria-expanded="false"><span class="results suggest" id="p-waits-list" role="listbox" hidden></span></span><span class="links" id="p-waits-links"></span></span></div>
       <div data-prop="waiting" id="p-blocks-row">Blocks <span class="links" id="p-blocks"></span></div>
       <div data-prop="created">Created <span id="p-created"></span></div>
       <div data-prop="updated">Updated <span id="p-updated"></span></div>
       <div class="props-sep">Tracking</div>
       <div>Color <span class="color-field" id="p-color" role="group" aria-label="Marking color"></span></div>
       <div>Issue type <span class="type-field" id="p-issue-types" role="group" aria-label="Issue type"></span></div>
-      <div>Developer <span><input class="inline" id="p-developers" data-extra="developers" placeholder="Add people, like Huy, Nam" autocomplete="off" spellcheck="false"></span></div>
-      <div>Reporter <span><input class="inline" id="p-reporters" data-extra="reporters" placeholder="Who reported it" autocomplete="off" spellcheck="false"></span></div>
-      <div>Help people <span><input class="inline" id="p-helpers" data-extra="helpers" placeholder="Who helps finish it" autocomplete="off" spellcheck="false"></span></div>
-      <div>Tester <span><input class="inline" id="p-testers" data-extra="testers" placeholder="Who tests it" autocomplete="off" spellcheck="false"></span></div>
+      <div>Developer <span><select class="field" id="p-developers" data-extra="developers" aria-label="Developer"></select></span></div>
+      <div>Developer status <span><select class="field" id="p-developer-status" data-extra="developer_status" aria-label="Developer status"></select></span></div>
+      <div>Reporter <span><select class="field" id="p-reporters" data-extra="reporters" aria-label="Reporter"></select></span></div>
+      <div>Help people <span><select class="field" id="p-helpers" data-extra="helpers" aria-label="Help people"></select></span></div>
+      <div>Tester <span><select class="field" id="p-testers" data-extra="testers" aria-label="Tester"></select></span></div>
       <div>Tester test status <span><select class="inline" id="p-test-status" data-extra="test_status" aria-label="Tester test status"><option value="">–</option><option value="doing">doing</option><option value="done">done</option><option value="failed">failed</option></select></span></div>
       <div>Tester test failed count <span><input class="inline" id="p-test-failed-count" data-extra="test_failed_count" placeholder="Like 2, then a note" autocomplete="off" spellcheck="false"></span></div>
+      <div>Link ID <span class="link-field"><input class="inline" id="p-link-id" data-extra="link_id" placeholder="A link, or a cell in the Excel file, like B12" autocomplete="off" spellcheck="false"><a data-open="link_id" target="_blank" rel="noopener" hidden>Open</a></span></div>
+      <div>Document link <span class="link-field"><input class="inline" id="p-doc-link" data-extra="doc_link" placeholder="Where its document is" autocomplete="off" spellcheck="false"><a data-open="doc_link" target="_blank" rel="noopener" hidden>Open</a></span></div>
       <div>Customer PIC <span><input class="inline" id="p-customer-pic" data-extra="customer_pic" placeholder="Who asked, on the customer's side" autocomplete="off" spellcheck="false"></span></div>
       <div>Requested <span><input class="inline date-input" id="p-requested-at" data-extra="requested_at" type="date" aria-label="Customer request date"></span></div>
       <div>Dev estimate <span><input class="inline" id="p-dev-estimate" data-extra="dev_estimate" placeholder="Like 3h or 2 days" autocomplete="off" spellcheck="false"></span></div>
@@ -930,9 +945,12 @@ html:not(.ready) aside { visibility: hidden; }
           <thead><tr><th>Field</th><th>Board</th><th>List</th></tr></thead>
           <tbody id="settings-card-fields"></tbody>
         </table>
-        <h3>Issue types</h3>
-        <p>What a task's issue type can be, comma-separated. Taking one off the list leaves it on the tasks that have it.</p>
-        <input class="field" id="settings-issue-types" placeholder="bug, feature, improvement" autocomplete="off" spellcheck="false" aria-label="Issue types">
+        <div id="settings-lists"></div>
+        <h3>Dates</h3>
+        <label class="setting">
+          <span class="text">Date format<span>How a task's created and updated dates are written</span></span>
+          <select class="field" id="settings-date-format" style="width:auto" aria-label="Date format"><option>DD.MM.YYYY</option><option>DD.MM.YYYY HH:mm</option><option>DD.MM.YY</option><option>DD/MM/YYYY</option><option>DD/MM/YYYY HH:mm</option><option>DD-MM-YYYY</option><option>MM/DD/YYYY</option><option>YYYY-MM-DD</option></select>
+        </label>
       </section>
       <form class="settings-pane" data-section="sync" id="sync-form">
         <h3>Sync</h3>

@@ -650,13 +650,18 @@ struct Board {
     card_fields: std::collections::HashMap<String, Vec<String>>,
     changes: String,
     closed_hidden: usize,
+    date_format: String,
+    developer_statuses: Vec<String>,
     done_hidden: usize,
     events_kept: i64,
     hidden_properties: Vec<String>,
     issue_types: Vec<String>,
+    people: Vec<String>,
     projects: Vec<store::Project>,
     statuses: Vec<String>,
+    tag_options: Vec<String>,
     tasks: Vec<store::Task>,
+    url_options: Vec<String>,
     version: &'static str,
 }
 
@@ -677,13 +682,18 @@ async fn board(State(home): Shared, Query(q): Query<BoardQuery>) -> Response {
             card_fields: s.card_fields()?,
             changes: change_token(h, s)?,
             closed_hidden,
+            date_format: s.date_format()?,
+            developer_statuses: s.developer_statuses()?,
             done_hidden,
             events_kept: s.events_kept()?,
             hidden_properties: s.hidden_properties()?,
             issue_types: s.issue_types()?,
+            people: s.people()?,
             projects: s.list_projects()?,
             statuses: s.statuses().to_vec(),
+            tag_options: s.tag_options()?,
             tasks,
+            url_options: s.url_options()?,
             version: update::CURRENT,
         })
     })
@@ -792,7 +802,9 @@ enum Settings {
     Closed { closed: bool },
     Property { property: String, visible: bool },
     EventsKept { events_kept: i64 },
-    IssueTypes { issue_types: String },
+    /// One of the lists fields are picked from, like `people`.
+    List { list: String, values: String },
+    DateFormat { date_format: String },
     CardField { view: String, field: String, shown: bool },
 }
 
@@ -802,7 +814,8 @@ async fn update_settings(State(home): Shared, Json(r): Json<Settings>) -> Respon
         Settings::Closed { closed } => s.set_column(store::CLOSED, closed),
         Settings::Property { property, visible } => s.set_property(&property, visible),
         Settings::EventsKept { events_kept } => s.set_events_kept(events_kept),
-        Settings::IssueTypes { issue_types } => s.set_issue_types(&issue_types),
+        Settings::List { list, values } => s.set_list(&list, &values),
+        Settings::DateFormat { date_format } => s.set_date_format(&date_format),
         Settings::CardField { view, field, shown } => s.set_card_field(&view, &field, shown),
     })
     .await
@@ -856,6 +869,9 @@ struct Patch {
     testers: Option<String>,
     test_status: Option<String>,
     test_failed_count: Option<String>,
+    developer_status: Option<String>,
+    link_id: Option<String>,
+    doc_link: Option<String>,
 }
 
 async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Patch>) -> Response {
@@ -891,6 +907,9 @@ async fn update_task(State(home): Shared, Path(id): Path<i64>, Json(p): Json<Pat
                     testers: p.testers,
                     test_status: p.test_status,
                     test_failed_count: p.test_failed_count,
+                    developer_status: p.developer_status,
+                    link_id: p.link_id,
+                    doc_link: p.doc_link,
                 },
             },
         )
@@ -1817,6 +1836,45 @@ mod tests {
             let (_, board) = get_from(&home, "/api/board").await;
             assert_eq!(board["events_kept"], 300);
             assert_eq!(status(&home, Net::Private, &[], None, patch, r#"{"events_kept":50}"#).await, "400");
+        });
+    }
+
+    #[test]
+    fn settings_lists_and_the_fields_picked_from_them_go_through_the_api() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = test_home(&tmp);
+            let s = home.store().unwrap();
+            let p = s.create_project("api", "", None).unwrap();
+            let id = s.create_task(p.id, "a", "").unwrap().id;
+            let settings = "PATCH /api/settings HTTP/1.0\r\nHost: 127.0.0.1:PORT";
+            for (body, code) in [
+                (r#"{"list":"people","values":"Huy, Lan"}"#, "200"),
+                (r#"{"list":"developer_statuses","values":"Coding, Done"}"#, "200"),
+                (r#"{"list":"tag_options","values":"ui"}"#, "200"),
+                (r#"{"list":"url_options","values":"https://a.com"}"#, "200"),
+                (r#"{"date_format":"DD/MM/YYYY"}"#, "200"),
+                (r#"{"list":"changes","values":"1"}"#, "400"),
+                (r#"{"date_format":"soon"}"#, "400"),
+            ] {
+                assert_eq!(status(&home, Net::Private, &[], None, settings, body).await, code, "{body}");
+            }
+            let task = format!("PATCH /api/tasks/{id} HTTP/1.0\r\nHost: 127.0.0.1:PORT");
+            let fields = r#"{"developers":"Huy","developer_status":"coding","link_id":"B12","doc_link":"https://d.com"}"#;
+            assert_eq!(status(&home, Net::Private, &[], None, &task, fields).await, "200");
+            assert_eq!(status(&home, Net::Private, &[], None, &task, r#"{"developers":"Huy, Lan"}"#).await, "400");
+
+            let (_, board) = get_from(&home, "/api/board").await;
+            assert_eq!(board["people"], serde_json::json!(["Huy", "Lan"]));
+            assert_eq!(board["developer_statuses"], serde_json::json!(["coding", "done"]));
+            assert_eq!(board["tag_options"], serde_json::json!(["ui"]));
+            assert_eq!(board["url_options"], serde_json::json!(["https://a.com"]));
+            assert_eq!(board["date_format"], "DD/MM/YYYY");
+            let t = &board["tasks"][0];
+            assert_eq!(t["developers"], serde_json::json!(["Huy"]));
+            assert_eq!((&t["developer_status"], &t["link_id"]), (&"coding".into(), &"B12".into()));
+            assert_eq!(t["doc_link"], "https://d.com");
         });
     }
 

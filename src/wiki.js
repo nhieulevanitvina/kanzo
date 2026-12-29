@@ -316,6 +316,14 @@ async function refreshWiki() {
     if (wiki.page) {
       const data = await wikiApi("GET", `/pages/${wiki.page}`);
       if (request !== wikiRequest) return;
+      // Drawing the page again would take away the field being typed in, so only what it knows changes.
+      const old = wiki.data;
+      const at = document.activeElement;
+      if (old && old.page.id === data.page.id && at.closest("#wiki .wiki-page .inline, #wiki .md-editor")) {
+        Object.assign(old.page, data.page);
+        old.comments = data.comments;
+        return;
+      }
       wiki.data = data;
       wiki.category = data.page.category_id;
     } else {
@@ -332,7 +340,7 @@ async function refreshWiki() {
     return;
   }
   setWikiHash();
-  renderWiki();
+  afterPress(renderWiki);
 }
 
 function renderWiki() {
@@ -458,12 +466,18 @@ async function newWikiPage() {
   } catch (err) { toast(err.message); }
 }
 
+// Page text the server doesn't have yet, by page: kept when saving it fails.
+const wikiUnsaved = new Map();
+
 // A page on its own, full width: what it says reads better than in the side panel.
 function renderWikiPage() {
   const { page, comments } = wiki.data;
   const save = async (fields) => {
+    const text = fields.description;
+    if (text !== undefined) wikiUnsaved.set(page.id, text);
     try {
       await wikiApi("PATCH", `/pages/${page.id}`, fields);
+      if (wikiUnsaved.get(page.id) === text) wikiUnsaved.delete(page.id);
       await loadWikiCategories();
       renderNav();
       await refreshWiki();
@@ -506,7 +520,7 @@ function renderWikiPage() {
   });
 
   const desc = el("textarea", { class: "inline desc-input", rows: "6", "aria-label": tr("Page text") });
-  desc.value = page.description;
+  desc.value = wikiUnsaved.get(page.id) ?? page.description;
   const editor = mdEditor(desc, {
     placeholder: tr("Write the page. Paste or drop images."),
     fit,
@@ -515,7 +529,8 @@ function renderWikiPage() {
     },
     onBlur: () => {
       const text = editor.value();
-      if (text.trim() !== page.description) save({ description: text }); else show();
+      if (text.trim() !== page.description) save({ description: text }); else wikiUnsaved.delete(page.id);
+      afterPress(show);
     },
     onImages: (images) => insertImages(images),
   });
@@ -531,14 +546,14 @@ function renderWikiPage() {
     editButton.replaceChildren(icon(editing ? "check" : "rename"), editing ? tr("Done") : tr("Edit"));
     if (editing) { if (!editor.focused()) editor.load(desc.value); } else view.innerHTML = markdown(desc.value);
   };
-  function editDescription() { view.hidden = true; editor.root.hidden = false; editor.load(desc.value); editor.focus(); show(); }
+  function editDescription(at) { editor.open(view, desc.value, at); show(); }
   // Pressing a button must not take the focus from the text, or leaving it would save first and then reopen.
   for (const b of [editButton, copyButton]) b.addEventListener("mousedown", (e) => e.preventDefault());
   editButton.addEventListener("click", () => { if (editor.focused()) editor.blur(); else editDescription(); });
   copyButton.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(editor.value()); toast(tr("Copied")); } catch { toast(tr("Can't copy here; select the text and copy it")); }
   });
-  view.addEventListener("dblclick", (e) => { if (!e.target.closest("a")) editDescription(); });
+  view.addEventListener("dblclick", (e) => { if (!e.target.closest("a, summary")) editDescription(e); });
   // An image goes in the text where the caret is, as Markdown the page shows.
   const insertImages = async (images) => {
     for (const image of images) {

@@ -5,6 +5,54 @@
 // as it will read, turns it back into Markdown as you type, and has a button for the raw text.
 // Loaded before app.js; it uses markdown(), tr(), el() and the like only when called.
 
+// True while the mouse button is down. What moves the page (the toolbar showing, the text turning
+// into its read view) waits for the release: moved under a held button, a click never lands.
+let pressed = false;
+let onRelease = [];
+function released() {
+  pressed = false;
+  const waiting = onRelease;
+  onRelease = [];
+  waiting.forEach((fn) => fn());
+}
+function afterPress(fn) {
+  if (pressed) onRelease.push(fn); else fn();
+}
+// Mouse events too: a touch sends them after its pointer events are over.
+for (const type of ["pointerdown", "mousedown"]) window.addEventListener(type, (e) => { if (!e.button) pressed = true; }, true);
+// The click comes right after the release, so what waits runs after it.
+for (const type of ["pointerup", "mouseup", "pointercancel"]) window.addEventListener(type, () => setTimeout(released), true);
+window.addEventListener("blur", (e) => { if (e.target === window) released(); });
+
+// Whether keys typed at `node` write text, in a field or in the editor.
+function isTyping(node) {
+  return !!node && (node.isContentEditable || !!(node.closest && node.closest("input, textarea, select")));
+}
+
+function scrollerOf(node) {
+  for (let n = node.parentElement; n; n = n.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
+  }
+  return document.scrollingElement;
+}
+
+// How much of `root`'s text comes before a point on the screen; null when the point isn't in it.
+function textOffsetAt(root, x, y) {
+  let node, offset;
+  if (document.caretPositionFromPoint) {
+    const p = document.caretPositionFromPoint(x, y);
+    if (p) [node, offset] = [p.offsetNode, p.offset];
+  } else if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(x, y);
+    if (r) [node, offset] = [r.startContainer, r.startOffset];
+  }
+  if (!node || !root.contains(node)) return null;
+  const before = document.createRange();
+  before.setStart(root, 0);
+  before.setEnd(node, offset);
+  return before.toString().length;
+}
+
 const MD_ESCAPE = /([*~`[\]])/g;
 const MD_LINE_START = /^(\s*)(#{1,6}\s|>|[-+]\s|\d+[.)]\s|:::|\||-{3,}\s*$)/;
 
@@ -206,7 +254,7 @@ function mdEditor(textarea, options = {}) {
   root.append(bar, surface, textarea);
   textarea.hidden = true;
   document.execCommand("defaultParagraphSeparator", false, "p");
-  let raw = false, dirty = false, busy = false;
+  let raw = false, dirty = false, busy = false, composing = false;
 
   const selection = () => window.getSelection();
   const inSurface = () => { const s = selection(); return s.rangeCount && surface.contains(s.anchorNode); };
@@ -218,7 +266,7 @@ function mdEditor(textarea, options = {}) {
     return found && surface.contains(found) ? found : null;
   };
   const changed = () => { dirty = true; textarea.value = htmlToMarkdown(surface); empty(); };
-  const empty = () => surface.classList.toggle("is-empty", !surface.textContent.trim() && !surface.querySelector("img, hr, table, input"));
+  const empty = () => surface.classList.toggle("is-empty", !surface.textContent.trim() && !surface.querySelector("img, hr, table, input, li, pre, blockquote, .collapse"));
   // The text under the editor: what was loaded until something is typed, then the typing.
   const value = () => {
     if (raw) return textarea.value;
@@ -256,7 +304,16 @@ function mdEditor(textarea, options = {}) {
       surface.append(p);
     }
   };
+  // Text always goes in a paragraph: straight in the surface, each browser breaks its lines its own way.
+  const seed = () => {
+    if (surface.textContent || surface.querySelector(":scope > :not(br)")) return;
+    const p = document.createElement("p");
+    p.append(document.createElement("br"));
+    surface.replaceChildren(p);
+    if (document.activeElement === surface) caret(null);
+  };
   const tidy = () => {
+    seed();
     for (const li of surface.querySelectorAll("li.check")) {
       if (!li.querySelector(":scope > input[type=checkbox]")) li.prepend(checkbox());
     }
@@ -272,15 +329,57 @@ function mdEditor(textarea, options = {}) {
     textarea.value = markdown_;
     dirty = false;
     surface.innerHTML = raw ? "" : markdownToEditable(markdown_);
-    if (!raw) tail();
+    if (!raw) { seed(); tail(); }
     empty();
     if (raw) options.fit && options.fit(textarea);
   };
-  const focus = () => { (raw ? textarea : surface).focus(); if (!raw) { const r = document.createRange(); r.selectNodeContents(surface); r.collapse(false); selection().removeAllRanges(); selection().addRange(r); } };
+  // Puts the caret after `offset` characters of text, or at the end.
+  const caret = (offset) => {
+    const r = document.createRange();
+    let left = offset, set = false;
+    if (offset != null) {
+      const texts = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT);
+      for (let n = texts.nextNode(); n && !set; n = texts.nextNode()) {
+        if (left <= n.length) { r.setStart(n, left); set = true; } else left -= n.length;
+      }
+    }
+    if (!set) {
+      // Inside the last block, not after it.
+      let n = surface;
+      while (n.lastChild && n.lastChild.nodeType === 1 && !/^(BR|IMG|HR|INPUT)$/.test(n.lastChild.tagName)) n = n.lastChild;
+      const last = n.lastChild;
+      if (last && last.nodeType === 3) r.setStart(last, last.length);
+      else if (last && last.tagName === "BR") r.setStartBefore(last);
+      else r.setStart(n, n.childNodes.length);
+    }
+    r.collapse(true);
+    selection().removeAllRanges();
+    selection().addRange(r);
+    return r;
+  };
+  const focus = (offset) => {
+    (raw ? textarea : surface).focus({ preventScroll: true });
+    return raw ? null : caret(offset);
+  };
   const focused = () => root.contains(document.activeElement);
 
   const api = {
     root, surface, textarea, closest, load, value, focus, focused,
+    // Takes the place of `view`, which shows the same text, without the page moving: the caret
+    // goes where `at`, a click, points, and stays under the pointer.
+    open(view, text, at) {
+      const scroller = scrollerOf(view), top = scroller.scrollTop;
+      const offset = at ? textOffsetAt(view, at.clientX, at.clientY) : null;
+      view.hidden = true;
+      root.hidden = false;
+      root.classList.add("is-active");
+      load(text);
+      const range = focus(offset);
+      if (!at) return;
+      scroller.scrollTop = top;
+      const box = range && range.getClientRects()[0];
+      if (box && offset != null) scroller.scrollTop += box.top + box.height / 2 - at.clientY;
+    },
     blur() { if (focused()) document.activeElement.blur(); },
     get raw() { return raw; },
     toggleRaw() {
@@ -290,7 +389,7 @@ function mdEditor(textarea, options = {}) {
       surface.hidden = raw;
       root.classList.toggle("is-raw", raw);
       if (raw) { textarea.value = text; options.fit && options.fit(textarea); }
-      else { surface.innerHTML = markdownToEditable(textarea.value); tail(); empty(); dirty = false; }
+      else { surface.innerHTML = markdownToEditable(textarea.value); seed(); tail(); empty(); dirty = false; }
       bar.querySelector("[data-tool=raw]").setAttribute("aria-pressed", String(raw));
       for (const b of bar.querySelectorAll("button:not([data-tool=raw])")) b.disabled = raw;
       focus();
@@ -424,8 +523,16 @@ function mdEditor(textarea, options = {}) {
     bar.append(b);
   }
 
-  surface.addEventListener("input", () => { tidy(); changed(); });
-  textarea.addEventListener("input", () => { dirty = false; });
+  // An input method (Vietnamese, Chinese…) owns the text it is composing: changing the page under
+  // it drops or doubles letters, so that waits until the word is done.
+  surface.addEventListener("compositionstart", () => { composing = true; });
+  surface.addEventListener("compositionend", () => { composing = false; tidy(); changed(); });
+  surface.addEventListener("input", (e) => {
+    if (composing || e.isComposing) { dirty = true; empty(); return; }
+    tidy();
+    changed();
+  });
+  textarea.addEventListener("input", () => { dirty = false; if (options.fit) options.fit(textarea); });
   // A checkbox ticked changes the text too.
   surface.addEventListener("change", changed);
   surface.addEventListener("keydown", (e) => {
@@ -464,10 +571,14 @@ function mdEditor(textarea, options = {}) {
     if (a && (e.ctrlKey || e.metaKey)) window.open(a.href, "_blank", "noopener");
   });
   textarea.addEventListener("keydown", (e) => { if (options.onKeydown) options.onKeydown(e); });
+  const active = () => afterPress(() => root.classList.toggle("is-active", focused()));
+  root.addEventListener("focusin", active);
   root.addEventListener("focusout", (e) => {
+    active();
     if (busy || root.contains(e.relatedTarget)) return;
     if (options.onBlur) options.onBlur();
   });
+  seed();
   empty();
   return api;
 }

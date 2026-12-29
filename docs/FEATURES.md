@@ -12,8 +12,14 @@ Chọn **màu nền** của card (palette ở card và panel, chọn nhiều tas
 
 | Trường | Kiểu | Toán tử tìm |
 |---|---|---|
-| Issue type | nhiều, chọn từ danh sách tự định nghĩa (Settings) | `type:` |
-| Developer, Reporter, Help people, Tester | nhiều người | `developer: reporter: helper: tester:` |
+| Issue type | **chọn 1** từ danh sách trong Settings | `type:` |
+| Developer, Reporter, Help people, Tester | **chọn 1 người** từ danh sách nhân viên trong Settings | `developer: reporter: helper: tester:` |
+| Developer status | chọn 1 từ danh sách trong Settings | `devstatus:done`, `devstatus:"in progress"`, `has:devstatus` |
+| Link ID | text tự do: link, hoặc ô/ID trong file Excel | `linkid:`, `has:linkid` |
+| Document link | text tự do; có dữ liệu = task có tài liệu | `doc:`, `has:doc`, `no:doc` |
+| Waits on (task phụ thuộc) | bấm vào là hiện danh sách task, chọn nhiều | `is:waiting` |
+| Tags, URL | bấm chọn từ danh sách trong Settings, vẫn gõ được giá trị khác | `tag:`, `url:` |
+| Created, Updated | hệ thống tự ghi, hiện `29.12.2026 (4 days ago)`, định dạng chọn trong Settings | `created:`, `updated:` (theo giờ máy chạy Kanzo) |
 | Tester test status | chọn: trống / doing / done / failed | `test:failed`, `has:test` |
 | Tester test failed count | text tự do ("2 - lỗi login lần 2") | tìm thường |
 | Customer PIC | nhiều người | `pic:` |
@@ -25,8 +31,9 @@ Chọn **màu nền** của card (palette ở card và panel, chọn nhiều tas
 | Màu | 8 màu | `color:` |
 
 **Settings → Task fields**: chọn trường nào hiện trên card thành **một dòng chip không nhãn**, riêng cho Board và List;
-gồm cả mục **Description** (mặc định tắt ở cả hai view); khai báo danh sách Issue types. List sort theo Finish date, group theo Issue type/Developer.
-Agent MCP đọc được các trường; ghi được issue_types, developers, dev_estimate, finish_at.
+gồm cả mục **Description** (mặc định tắt ở cả hai view); khai báo các danh sách Nhân viên, Issue types, Developer statuses, Tags, Links và định dạng ngày.
+Tags, URL, Waits on, Created, Updated cũng bật/tắt được ở đây. List sort theo Finish date, group theo Issue type/Developer/Developer status.
+Agent MCP đọc được các trường; ghi được issue_types, developers, developer_status, link_id, doc_link, dev_estimate, finish_at.
 
 ## 2b. Editor WYSIWYG (Description của task và trang wiki)
 Soạn thảo trực quan, **lưu vẫn là Markdown** (nên tìm kiếm, export, MCP không đổi). Thanh công cụ hiện khi đang gõ:

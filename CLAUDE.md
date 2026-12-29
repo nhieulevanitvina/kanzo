@@ -1,0 +1,3 @@
+- Sau khi sửa code, chạy `cargo check`, không chạy `cargo build`.
+- Chỉ test phần liên quan: `cargo test -p <crate> <tên_test>`.
+- Không dùng `--release` và không chạy `cargo clean` nếu tôi không yêu cầu.

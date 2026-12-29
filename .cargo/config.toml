@@ -1,6 +1,15 @@
 # The bundled SQLite without the parts Kanzo never uses: full-text search, R-trees,
 # stats for the query planner, extensions, shared cache, deprecated calls, memory
 # statistics. The program is 7% smaller; the database file and behaviour are the same.
+[build]
+# Cài trước: brew install sccache
+rustc-wrapper = "sccache"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 [env]
 LIBSQLITE3_FLAGS = """\
   -USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE \

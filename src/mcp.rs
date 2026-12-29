@@ -335,10 +335,16 @@ struct UpdateTaskArgs {
     comment: Option<String>,
     /// Asks the user to look; the task's next move clears it.
     escalated: Option<bool>,
-    /// Comma-separated, from the board's list, like bug; "" clears.
+    /// One from the board's list, like bug; "" clears.
     issue_types: Option<String>,
-    /// Who develops it, comma-separated; "" clears.
+    /// Who develops it, one person; "" clears.
     developers: Option<String>,
+    /// How far the developer is, one from the board's list, like in progress; "" clears.
+    developer_status: Option<String>,
+    /// Where it is in the customer's Excel file: a link, cell or ID; "" clears.
+    link_id: Option<String>,
+    /// Its document, a link or path; "" clears.
+    doc_link: Option<String>,
     /// Like 3h or 2 days; "" clears.
     dev_estimate: Option<String>,
     /// When it was finished, like 2026-12-31T17:30; "" clears.
@@ -621,6 +627,9 @@ impl Kanzo {
                         extra: store::ExtraPatch {
                             issue_types: args.issue_types,
                             developers: args.developers,
+                            developer_status: args.developer_status,
+                            link_id: args.link_id,
+                            doc_link: args.doc_link,
                             dev_estimate: args.dev_estimate,
                             finish_at: args.finish_at,
                             ..Default::default()
@@ -847,6 +856,9 @@ fn task_detail(ctx: &Ctx, store: &Store, t: &Task) -> store::Result<String> {
     for (name, value) in [
         ("issue types", t.issue_types.join(", ")),
         ("developers", t.developers.join(", ")),
+        ("developer status", t.developer_status.clone()),
+        ("link ID", t.link_id.clone()),
+        ("document", t.doc_link.clone()),
         ("reporters", t.reporters.join(", ")),
         ("customer", t.customer_pic.join(", ")),
         ("requested", t.requested_at.clone()),

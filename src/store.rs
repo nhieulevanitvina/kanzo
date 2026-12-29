@@ -257,19 +257,71 @@ const MIGRATIONS: &[&str] = &[
          INSERT INTO events (kind, task_id, project_id, project, status_to)
          VALUES ('task.updated', new.id, new.project_id, (SELECT slug FROM projects WHERE id = new.project_id), new.status);
      END;",
+    // How far the developer is, where the task is in the customer's Excel file, and its document.
+    // An issue type and each kind of person is one value now: a longer list keeps its first.
+    // Cards always showed tags, URL and what a task waits on; now Settings picks them, so a
+    // saved choice starts with them on. The old trigger goes first: this is no edit of a task.
+    "ALTER TABLE tasks ADD COLUMN developer_status TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN link_id TEXT NOT NULL DEFAULT '';
+     ALTER TABLE tasks ADD COLUMN doc_link TEXT NOT NULL DEFAULT '';
+     DROP TRIGGER events_task_updated;
+     UPDATE tasks SET
+         issue_types = substr(issue_types, 1, instr(issue_types || ',', ',') - 1),
+         developers = substr(developers, 1, instr(developers || ',', ',') - 1),
+         reporters = substr(reporters, 1, instr(reporters || ',', ',') - 1),
+         helpers = substr(helpers, 1, instr(helpers || ',', ',') - 1),
+         testers = substr(testers, 1, instr(testers || ',', ',') - 1)
+     WHERE instr(issue_types || developers || reporters || helpers || testers, ',') > 0;
+     UPDATE meta SET value = value || ',tags,url,waiting_on' WHERE key IN ('card_fields_board', 'card_fields_list');
+     CREATE TRIGGER events_task_updated AFTER UPDATE ON tasks
+     WHEN old.status IS new.status AND (old.title IS NOT new.title OR old.description IS NOT new.description
+         OR old.tags IS NOT new.tags OR old.url IS NOT new.url OR old.human IS NOT new.human
+         OR old.project_id IS NOT new.project_id OR old.priority IS NOT new.priority
+         OR old.color IS NOT new.color OR old.finish_at IS NOT new.finish_at
+         OR old.dev_estimate IS NOT new.dev_estimate OR old.boss_estimate IS NOT new.boss_estimate
+         OR old.customer_pic IS NOT new.customer_pic OR old.requested_at IS NOT new.requested_at
+         OR old.issue_types IS NOT new.issue_types OR old.developers IS NOT new.developers
+         OR old.reporters IS NOT new.reporters
+         OR old.must_complete_at IS NOT new.must_complete_at OR old.estimate_done_at IS NOT new.estimate_done_at
+         OR old.helpers IS NOT new.helpers OR old.testers IS NOT new.testers
+         OR old.test_status IS NOT new.test_status OR old.test_failed_count IS NOT new.test_failed_count
+         OR old.developer_status IS NOT new.developer_status OR old.link_id IS NOT new.link_id
+         OR old.doc_link IS NOT new.doc_link) BEGIN
+         INSERT INTO events (kind, task_id, project_id, project, status_to)
+         VALUES ('task.updated', new.id, new.project_id, (SELECT slug FROM projects WHERE id = new.project_id), new.status);
+     END;",
 ];
 
 /// A task's marking color, the background of its card; "" is none.
 pub const TASK_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 
 /// The issue types Settings starts with, until the user changes the list.
-const DEFAULT_ISSUE_TYPES: &str = "bug,feature,improvement,support";
+const DEFAULT_ISSUE_TYPES: &str = "bug,feature,improvement,support,wishlist";
+
+/// The developer statuses Settings starts with, until the user changes the list.
+const DEFAULT_DEVELOPER_STATUSES: &str = "not started,in progress,blocked,done";
+
+/// How the board can write a task's created and updated dates; the first is the default.
+pub const DATE_FORMATS: [&str; 8] = [
+    "DD.MM.YYYY",
+    "DD.MM.YYYY HH:mm",
+    "DD.MM.YY",
+    "DD/MM/YYYY",
+    "DD/MM/YYYY HH:mm",
+    "DD-MM-YYYY",
+    "MM/DD/YYYY",
+    "YYYY-MM-DD",
+];
 
 /// The extra fields a card can show on a line of its own; Settings picks them for the board and the list.
-pub const CARD_FIELDS: [&str; 15] = [
+pub const CARD_FIELDS: [&str; 23] = [
     "description",
+    "tags",
+    "url",
+    "waiting_on",
     "issue_types",
     "developers",
+    "developer_status",
     "reporters",
     "helpers",
     "testers",
@@ -282,6 +334,10 @@ pub const CARD_FIELDS: [&str; 15] = [
     "must_complete_at",
     "estimate_done_at",
     "finish_at",
+    "link_id",
+    "doc_link",
+    "created_at",
+    "updated_at",
 ];
 
 /// What a tester can say about a task, in their order.
@@ -414,6 +470,15 @@ pub struct Task {
     /// How many times it failed, with a note: free text.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub test_failed_count: String,
+    /// How far the developer is, one of the statuses Settings lists.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub developer_status: String,
+    /// Where it is in the customer's Excel file: a link, a cell or an ID. Free text.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link_id: String,
+    /// Its document: a link or a path. Set means it has one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub doc_link: String,
     pub status: String,
     pub position: f64,
     pub created_at: String,
@@ -539,12 +604,15 @@ pub struct ExtraPatch {
     pub testers: Option<String>,
     pub test_status: Option<String>,
     pub test_failed_count: Option<String>,
+    pub developer_status: Option<String>,
+    pub link_id: Option<String>,
+    pub doc_link: Option<String>,
 }
 
 /// The extra fields, checked and cleaned, in the order of `EXTRA_COLUMNS`.
-type CleanExtra = [Option<String>; 15];
+type CleanExtra = [Option<String>; 18];
 
-const EXTRA_COLUMNS: [&str; 15] = [
+const EXTRA_COLUMNS: [&str; 18] = [
     "color",
     "finish_at",
     "dev_estimate",
@@ -560,6 +628,9 @@ const EXTRA_COLUMNS: [&str; 15] = [
     "testers",
     "test_status",
     "test_failed_count",
+    "developer_status",
+    "link_id",
+    "doc_link",
 ];
 
 /// The most a comment saved with a task edit (`update_task`'s `comment`) can hold: 16 KiB of
@@ -1080,7 +1151,8 @@ impl Store {
             t.url, t.escalated, t.priority, t.taken_by,
             t.color, t.finish_at, t.dev_estimate, t.boss_estimate, t.customer_pic, t.requested_at,
             t.issue_types, t.developers, t.reporters,
-            t.must_complete_at, t.estimate_done_at, t.helpers, t.testers, t.test_status, t.test_failed_count
+            t.must_complete_at, t.estimate_done_at, t.helpers, t.testers, t.test_status, t.test_failed_count,
+            t.developer_status, t.link_id, t.doc_link
         FROM tasks t JOIN projects p ON p.id = t.project_id";
 
     fn task_row(r: &Row) -> rusqlite::Result<Task> {
@@ -1103,6 +1175,9 @@ impl Store {
             testers: list(27)?,
             test_status: r.get(28)?,
             test_failed_count: r.get(29)?,
+            developer_status: r.get(30)?,
+            link_id: r.get(31)?,
+            doc_link: r.get(32)?,
             id: r.get(0)?,
             project: r.get(1)?,
             title: r.get(2)?,
@@ -1436,16 +1511,74 @@ impl Store {
         Ok(Edit { patch, title, url, tags, priority, extra })
     }
 
-    /// The issue types to pick from, as Settings lists them.
-    pub fn issue_types(&self) -> Result<Vec<String>> {
-        let saved: Option<String> =
-            self.conn.query_row("SELECT value FROM meta WHERE key = 'issue_types'", [], |r| r.get(0)).optional()?;
-        Ok(clean_tags(saved.as_deref().unwrap_or(DEFAULT_ISSUE_TYPES)))
+    fn meta(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
-    pub fn set_issue_types(&self, types: &str) -> Result<()> {
-        let types = clean_tags(types);
-        self.set_meta("issue_types", &types.join(","))
+    /// The issue types to pick from, as Settings lists them.
+    pub fn issue_types(&self) -> Result<Vec<String>> {
+        Ok(clean_tags(self.meta("issue_types")?.as_deref().unwrap_or(DEFAULT_ISSUE_TYPES)))
+    }
+
+    /// The statuses a developer can give a task, as Settings lists them.
+    pub fn developer_statuses(&self) -> Result<Vec<String>> {
+        Ok(clean_tags(self.meta("developer_statuses")?.as_deref().unwrap_or(DEFAULT_DEVELOPER_STATUSES)))
+    }
+
+    /// The people a task's developer, reporter, helper and tester are picked from. Until Settings
+    /// has a list, everyone already on a task.
+    pub fn people(&self) -> Result<Vec<String>> {
+        if let Some(saved) = self.meta("people")? {
+            return Ok(clean_names(&saved));
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT developers FROM tasks UNION SELECT reporters FROM tasks
+             UNION SELECT helpers FROM tasks UNION SELECT testers FROM tasks ORDER BY 1",
+        )?;
+        let names = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(clean_names(&names.join(",")))
+    }
+
+    /// The tags to pick from; a task can have others.
+    pub fn tag_options(&self) -> Result<Vec<String>> {
+        Ok(clean_tags(self.meta("tag_options")?.as_deref().unwrap_or("")))
+    }
+
+    /// The links to pick a task's URL from; a task can have another.
+    pub fn url_options(&self) -> Result<Vec<String>> {
+        Ok(self.meta("url_options")?.unwrap_or_default().split_whitespace().map(String::from).collect())
+    }
+
+    /// Replaces one of the lists above: comma-separated, but links by spaces or lines, as one can have a comma.
+    pub fn set_list(&self, list: &str, values: &str) -> Result<()> {
+        let value = match list {
+            "issue_types" | "developer_statuses" | "tag_options" => clean_tags(values).join(","),
+            "people" => clean_names(values).join(","),
+            "url_options" => {
+                let mut urls: Vec<String> = Vec::new();
+                for url in values.split_whitespace() {
+                    let url = clean_url(url)?;
+                    if !urls.contains(&url) {
+                        urls.push(url);
+                    }
+                }
+                urls.join("\n")
+            }
+            _ => return Err(Error::Invalid(format!("unknown list {list:?}"))),
+        };
+        self.set_meta(list, &value)
+    }
+
+    pub fn date_format(&self) -> Result<String> {
+        let saved = self.meta("date_format")?.filter(|f| DATE_FORMATS.contains(&f.as_str()));
+        Ok(saved.unwrap_or_else(|| DATE_FORMATS[0].to_string()))
+    }
+
+    pub fn set_date_format(&self, format: &str) -> Result<()> {
+        if !DATE_FORMATS.contains(&format) {
+            return Err(Error::Invalid(format!("unknown date format {format:?}; use one of: {}", DATE_FORMATS.join(", "))));
+        }
+        self.set_meta("date_format", format)
     }
 
     /// The extra fields each card shows: `board` for the columns, `list` for the list.
@@ -1457,11 +1590,12 @@ impl Store {
                 .query_row("SELECT value FROM meta WHERE key = ?1", [format!("card_fields_{view}")], |r| r.get(0))
                 .optional()?;
             // Until Settings says otherwise, the list shows them all and the board the few that fit.
-            // The description only when asked: neither view shows it by default.
+            // The description, created and updated only when asked: neither view shows them by default.
             let default = if view == "list" {
-                CARD_FIELDS.iter().filter(|f| **f != "description").copied().collect::<Vec<_>>().join(",")
+                let off = ["description", "created_at", "updated_at"];
+                CARD_FIELDS.iter().filter(|f| !off.contains(f)).copied().collect::<Vec<_>>().join(",")
             } else {
-                "issue_types,developers,must_complete_at".into()
+                "tags,url,waiting_on,issue_types,developers,must_complete_at".into()
             };
             let shown = saved.unwrap_or(default);
             let shown: Vec<String> =
@@ -1545,11 +1679,33 @@ impl Store {
                         known.join(", ")
                     )));
                 }
-                Some(types.join(","))
+                Some(only_one("an issue type", types)?)
             }
             None => None,
         };
         let names = |n: &Option<String>| n.as_deref().map(|n| clean_names(n).join(","));
+        let person = |what: &str, n: &Option<String>| n.as_deref().map(|n| only_one(what, clean_names(n))).transpose();
+        let developer_status = match extra.developer_status.as_deref() {
+            Some(status) => {
+                let status = only_one("a developer status", clean_tags(status))?;
+                let known = self.developer_statuses()?;
+                if !status.is_empty() && !known.contains(&status) {
+                    return Err(Error::Invalid(format!(
+                        "unknown developer status {status:?}; use one of: {} (Settings lists them)",
+                        known.join(", ")
+                    )));
+                }
+                Some(status)
+            }
+            None => None,
+        };
+        let text = |what: &str, t: &Option<String>| -> Result<Option<String>> {
+            let Some(t) = t.as_deref().map(squash) else { return Ok(None) };
+            if t.chars().count() > 2000 {
+                return Err(Error::Invalid(format!("{what} is 2000 characters at most")));
+            }
+            Ok(Some(t))
+        };
         let test_status = extra
             .test_status
             .as_deref()
@@ -1578,14 +1734,17 @@ impl Store {
             names(&extra.customer_pic),
             requested_at,
             issue_types,
-            names(&extra.developers),
-            names(&extra.reporters),
+            person("a developer", &extra.developers)?,
+            person("a reporter", &extra.reporters)?,
             must_complete_at,
             estimate_done_at,
-            names(&extra.helpers),
-            names(&extra.testers),
+            person("a helper", &extra.helpers)?,
+            person("a tester", &extra.testers)?,
             test_status,
             test_failed_count,
+            developer_status,
+            text("a link ID", &extra.link_id)?,
+            text("a document link", &extra.doc_link)?,
         ])
     }
 
@@ -2022,7 +2181,10 @@ const IMAGE_COUNT: &str = "(SELECT count(*) FROM images WHERE task_id = t.id)";
 /// Computed, never stored: reopening a task blocks what waits on it again, with nothing to keep in step.
 const WAITING: &str = "EXISTS (SELECT 1 FROM task_waits w JOIN tasks b ON b.id = w.waits_on_id
     WHERE w.task_id = t.id AND b.status <> 'done' AND b.status <> 'closed')";
-const QUALIFIERS: [&str; 28] = [
+const QUALIFIERS: [&str; 31] = [
+    "devstatus",
+    "linkid",
+    "doc",
     "test",
     "helper",
     "tester",
@@ -2094,7 +2256,8 @@ impl Filter {
         }
         // The people and the issue type too. Not comments: reading every comment made each
         // keystroke slow on a big board, and `comment:` still searches them.
-        text.push_str(" || ' ' || t.developers || ' ' || t.reporters || ' ' || t.customer_pic || ' ' || t.issue_types || ' ' || t.helpers || ' ' || t.testers || ' ' || t.test_status || ' ' || t.test_failed_count");
+        text.push_str(" || ' ' || t.developers || ' ' || t.reporters || ' ' || t.customer_pic || ' ' || t.issue_types || ' ' || t.helpers || ' ' || t.testers || ' ' || t.test_status || ' ' || t.test_failed_count
+             || ' ' || t.developer_status || ' ' || t.link_id || ' ' || t.doc_link");
         format!("has_word({text}, {n})")
     }
 
@@ -2127,8 +2290,9 @@ impl Filter {
             ("id", range) => range_sql("t.id", range, number)?,
             ("comments", range) => range_sql(COMMENT_COUNT, range, number)?,
             ("images", range) => range_sql(IMAGE_COUNT, range, number)?,
-            ("created", range) => range_sql("substr(t.created_at, 1, 10)", range, date)?,
-            ("updated", range) => range_sql("substr(t.updated_at, 1, 10)", range, date)?,
+            // Stored in UTC; the day is the one the board shows, in this computer's time.
+            ("created", range) => range_sql("date(t.created_at, 'localtime')", range, date)?,
+            ("updated", range) => range_sql("date(t.updated_at, 'localtime')", range, date)?,
             // Never NULL, so a task without one matches -priority:P0.
             ("priority", range) => {
                 let level = |text: &str| priority_level(text).map(|n| n.to_string());
@@ -2142,6 +2306,12 @@ impl Filter {
             ("finish", range) => format!("(t.finish_at <> '' AND {})", range_sql("substr(t.finish_at, 1, 10)", range, date)?),
             ("helper", word) => format!("has_word(t.helpers, {})", self.bind(word)),
             ("tester", word) => format!("has_word(t.testers, {})", self.bind(word)),
+            ("devstatus", status) => format!("t.developer_status = {}", self.bind(status)),
+            ("linkid", word) => format!("has_word(t.link_id, {})", self.bind(word)),
+            ("doc", word) => format!("has_word(t.doc_link, {})", self.bind(word)),
+            ("has" | "no", "devstatus") => "t.developer_status <> ''".to_string(),
+            ("has" | "no", "linkid") => "t.link_id <> ''".to_string(),
+            ("has" | "no", "doc") => "t.doc_link <> ''".to_string(),
             ("test", status) => format!("t.test_status = {}", self.bind(status)),
             ("due", range) => format!("(t.must_complete_at <> '' AND {})", range_sql("substr(t.must_complete_at, 1, 10)", range, date)?),
             ("eta", range) => format!("(t.estimate_done_at <> '' AND {})", range_sql("substr(t.estimate_done_at, 1, 10)", range, date)?),
@@ -2303,7 +2473,6 @@ struct Edit<'a> {
     extra: CleanExtra,
 }
 
-/// `YYYY-MM-DDTHH:MM`, from that, a space for the T, seconds, or a date alone (at 00:00). "" clears it.
 /// A day, `YYYY-MM-DD`; a time after it (an older value) is dropped.
 fn clean_day(text: &str) -> Result<String> {
     let text = text.trim();
@@ -2315,6 +2484,7 @@ fn clean_day(text: &str) -> Result<String> {
     }
 }
 
+/// `YYYY-MM-DDTHH:MM`, from that, a space for the T, seconds, or a date alone (at 00:00). "" clears it.
 fn clean_datetime(text: &str) -> Result<String> {
     let text = text.trim().replacen(' ', "T", 1);
     if text.is_empty() {
@@ -2331,6 +2501,14 @@ fn clean_datetime(text: &str) -> Result<String> {
         return Err(Error::Invalid(format!("{text:?} is not a date and time like 2026-12-31T17:30")));
     }
     Ok(format!("{day}T{time}"))
+}
+
+/// The one value of a field that takes one; "" when there is none.
+fn only_one(what: &str, mut values: Vec<String>) -> Result<String> {
+    if values.len() > 1 {
+        return Err(Error::Invalid(format!("a task has only one of these; pick {what} from: {}", values.join(", "))));
+    }
+    Ok(values.pop().unwrap_or_default())
 }
 
 /// People's names, comma-separated: kept as typed, but each only once, whatever its case.
@@ -2464,11 +2642,11 @@ mod tests {
                 "Timeout",
                 extra(|e| {
                     e.issue_types = Some("Bug".into());
-                    e.developers = Some("Huy, huy , Nam".into());
+                    e.developers = Some("Huy, huy ".into());
                 }),
             )
             .unwrap();
-        assert_eq!((created.issue_types.clone(), created.developers.clone()), (vec!["bug".into()], vec!["Huy".into(), "Nam".into()]));
+        assert_eq!((created.issue_types.clone(), created.developers.clone()), (vec!["bug".into()], vec!["Huy".into()]));
         assert_eq!(kinds(&s, 0).len(), 1, "a new task with extra fields is one event");
 
         let start = s.last_event().unwrap();
@@ -2501,7 +2679,9 @@ mod tests {
             extra(|e| e.finish_at = Some("tomorrow".into())),
             extra(|e| e.finish_at = Some("2026-12-23T25:00".into())),
             extra(|e| e.requested_at = Some("18/12/2026".into())),
-            extra(|e| e.issue_types = Some("bug, nonsense".into())),
+            extra(|e| e.issue_types = Some("nonsense".into())),
+            extra(|e| e.issue_types = Some("bug, feature".into())),
+            extra(|e| e.developers = Some("Huy, Nam".into())),
         ] {
             assert!(s.update_task(t.id, bad).is_err());
         }
@@ -2511,7 +2691,7 @@ mod tests {
         let t = s.update_task(t.id, extra(|e| e.color = Some("".into()))).unwrap();
         assert_eq!(t.color, "");
 
-        s.set_issue_types("Bug, hotfix").unwrap();
+        s.set_list("issue_types", "Bug, hotfix").unwrap();
         assert_eq!(s.issue_types().unwrap(), ["bug", "hotfix"]);
         assert!(s.update_task(t.id, extra(|e| e.issue_types = Some("hotfix".into()))).is_ok());
 
@@ -2570,11 +2750,11 @@ mod tests {
     #[test]
     fn card_fields_have_defaults_and_change_per_view() {
         let (_dir, s) = store();
-        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "developers", "must_complete_at"]);
-        assert_eq!(s.card_fields().unwrap()["list"].len(), CARD_FIELDS.len() - 1, "all but the description");
+        assert_eq!(s.card_fields().unwrap()["board"], ["tags", "url", "waiting_on", "issue_types", "developers", "must_complete_at"]);
+        assert_eq!(s.card_fields().unwrap()["list"].len(), CARD_FIELDS.len() - 3, "all but the description and the two dates");
         s.set_card_field("board", "developers", false).unwrap();
         s.set_card_field("board", "reporters", true).unwrap();
-        assert_eq!(s.card_fields().unwrap()["board"], ["issue_types", "reporters", "must_complete_at"], "in their own order");
+        assert_eq!(s.card_fields().unwrap()["board"], ["tags", "url", "waiting_on", "issue_types", "reporters", "must_complete_at"], "in their own order");
         s.set_card_field("board", "description", true).unwrap();
         assert_eq!(s.card_fields().unwrap()["board"][0], "description", "the description comes first");
         assert!(s.set_card_field("board", "title", true).is_err());
@@ -2594,13 +2774,13 @@ mod tests {
                 extra(|e| {
                     e.must_complete_at = Some("2026-12-31 17:00".into());
                     e.estimate_done_at = Some("2026-12-20".into());
-                    e.helpers = Some("Minh, minh, Hà".into());
+                    e.helpers = Some("Minh, minh".into());
                     e.testers = Some("Lan".into());
                 }),
             )
             .unwrap();
         assert_eq!((t.must_complete_at.as_str(), t.estimate_done_at.as_str()), ("2026-12-31", "2026-12-20T00:00"), "the deadline is a day");
-        assert_eq!((t.helpers.clone(), t.testers.clone()), (vec!["Minh".into(), "Hà".into()], vec!["Lan".into()]));
+        assert_eq!((t.helpers.clone(), t.testers.clone()), (vec!["Minh".into()], vec!["Lan".into()]));
         assert_eq!(kinds(&s, before).len(), 1, "one edit, one event");
         assert!(s.update_task(a.id, extra(|e| e.must_complete_at = Some("soon".into()))).is_err());
         let ids = |q: &str| {
@@ -2615,6 +2795,89 @@ mod tests {
         assert_eq!(ids("tester:lan"), [a.id]);
         assert_eq!(ids("no:tester"), [b.id]);
         assert_eq!(ids("Lan"), [a.id], "a plain word finds the people too");
+    }
+
+    #[test]
+    fn developer_status_link_id_and_document_are_saved_and_searched() {
+        let (_dir, s) = store();
+        let p = s.create_project("api", "", None).unwrap();
+        let a = s.create_task(p.id, "a", "").unwrap();
+        let b = s.create_task(p.id, "b", "").unwrap();
+        let before = s.last_event().unwrap();
+        let t = s
+            .update_task(
+                a.id,
+                extra(|e| {
+                    e.developer_status = Some("In Progress".into());
+                    e.link_id = Some(" Sheet1!B12 ".into());
+                    e.doc_link = Some("https://docs.example.com/spec".into());
+                }),
+            )
+            .unwrap();
+        assert_eq!((t.developer_status.as_str(), t.link_id.as_str()), ("in progress", "Sheet1!B12"));
+        assert_eq!(kinds(&s, before).len(), 1, "one edit, one event");
+        assert!(s.update_task(a.id, extra(|e| e.developer_status = Some("maybe".into()))).is_err());
+        let ids = |q: &str| s.search(q, None).unwrap().iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids("devstatus:\"in progress\""), [a.id]);
+        assert_eq!(ids("linkid:b12"), [a.id]);
+        assert_eq!(ids("sheet1"), [a.id], "a plain word finds it too");
+        assert_eq!(ids("has:doc"), [a.id]);
+        assert_eq!(ids("no:devstatus"), [b.id]);
+    }
+
+    #[test]
+    fn settings_lists_are_cleaned_and_people_start_from_the_tasks() {
+        let (_dir, s) = store();
+        let p = s.create_project("api", "", None).unwrap();
+        assert!(s.issue_types().unwrap().contains(&"wishlist".to_string()));
+        s.create_task_in(p.id, "a", extra(|e| e.developers = Some("Huy".into()))).unwrap();
+        s.create_task_in(p.id, "b", extra(|e| e.testers = Some("huy".into()))).unwrap();
+        assert_eq!(s.people().unwrap(), ["Huy"], "whoever is on a task, once");
+        s.set_list("people", "Lan, Nam, lan").unwrap();
+        assert_eq!(s.people().unwrap(), ["Lan", "Nam"]);
+        s.set_list("url_options", "https://a.com/x,y\n https://b.com https://b.com").unwrap();
+        assert_eq!(s.url_options().unwrap(), ["https://a.com/x,y", "https://b.com"]);
+        assert!(s.set_list("url_options", "javascript:alert(1)").is_err());
+        assert!(s.set_list("changes", "1").is_err(), "only the lists");
+        s.set_list("developer_statuses", "Coding, Merged").unwrap();
+        assert_eq!(s.developer_statuses().unwrap(), ["coding", "merged"]);
+        assert_eq!(s.date_format().unwrap(), "DD.MM.YYYY");
+        s.set_date_format("YYYY-MM-DD").unwrap();
+        assert_eq!(s.date_format().unwrap(), "YYYY-MM-DD");
+        assert!(s.set_date_format("whenever").is_err());
+    }
+
+    #[test]
+    fn migration_22_keeps_the_first_of_each_list_and_what_cards_showed() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)").unwrap();
+        for sql in &MIGRATIONS[..21] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO projects (slug, name) VALUES ('api', 'api');
+             INSERT INTO tasks (project_id, title, status, position, issue_types, developers, reporters, tags, customer_pic)
+             VALUES (1, 'a', 'todo', 1, 'bug,feature', 'Huy,Nam', 'Lan', 'x,y', 'Mai,Hoa');
+             INSERT INTO meta (key, value) VALUES ('card_fields_board', 'developers');",
+        )
+        .unwrap();
+        let events = || conn.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = events();
+        conn.execute_batch(MIGRATIONS[21]).unwrap();
+        let got: String = conn
+            .query_row(
+                "SELECT issue_types || '|' || developers || '|' || reporters || '|' || helpers || '|' || tags || '|' || customer_pic FROM tasks",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(got, "bug|Huy|Lan||x,y|Mai,Hoa", "tags and the customer's people stay lists");
+        assert_eq!(events(), before, "no edit events");
+        let shown: String =
+            conn.query_row("SELECT value FROM meta WHERE key = 'card_fields_board'", [], |r| r.get(0)).unwrap();
+        assert_eq!(shown, "developers,tags,url,waiting_on");
+        conn.execute("UPDATE tasks SET link_id = 'B12'", []).unwrap();
+        assert_eq!(events(), before + 1, "the trigger is back, and watches the new fields");
     }
 
     #[test]

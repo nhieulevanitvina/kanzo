@@ -67,7 +67,7 @@ let pageVersion = null;
 function noticeVersion(version) {
   if (!version) return;
   if (pageVersion === null) pageVersion = version;
-  if (version !== pageVersion && !document.activeElement?.matches("input, textarea, select")) location.reload();
+  if (version !== pageVersion && !unsaved.size && !isTyping(document.activeElement)) location.reload();
 }
 
 function plural(n, word) {
@@ -190,6 +190,7 @@ const ICONS = {
   chevron: '<path d="m9 18 6-6-6-6"/>',
   building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   finish: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
@@ -305,6 +306,25 @@ function ago(ts) {
 
 function timeEl(ts) {
   return el("time", { datetime: ts, title: parseTime(ts).toLocaleString() }, ago(ts));
+}
+
+// A moment as Settings → Task fields writes dates, in this computer's time.
+function formatDate(ts) {
+  const d = parseTime(ts);
+  const pad = (n) => String(n).padStart(2, "0");
+  const parts = { YYYY: String(d.getFullYear()), YY: pad(d.getFullYear() % 100), MM: pad(d.getMonth() + 1), DD: pad(d.getDate()),
+                  HH: pad(d.getHours()), mm: pad(d.getMinutes()) };
+  return (state.board?.date_format || "DD.MM.YYYY").replace(/YYYY|YY|MM|DD|HH|mm/g, (part) => parts[part]);
+}
+
+// "29.12.2026 (4 days ago)".
+function stamp(ts) {
+  const days = Math.floor((Date.now() - parseTime(ts)) / 86400000);
+  return `${formatDate(ts)} (${days < 1 ? ago(ts) : days === 1 ? tr("1 day ago") : tr("{0} days ago", days)})`;
+}
+
+function stampEl(ts) {
+  return el("time", { datetime: ts, "data-stamp": "", title: parseTime(ts).toLocaleString() }, stamp(ts));
 }
 
 function escapeHtml(s) {
@@ -939,7 +959,7 @@ function renderList(tasks, all, more) {
     : by === "finish_at" ? !a.finish_at - !b.finish_at || (a.finish_at || "").localeCompare(b.finish_at || "") : b[by].localeCompare(a[by]));
   const firstGroups = group === "status" ? statuses : group === "project" ? projects.map((p) => p.slug) : group === "priority" ? ["P0", "P1", "P2", "P3", ""] : [];
   const groups = new Map(firstGroups.map((g) => [g, []]));
-  const groupOf = (t) => group === "priority" ? priorityLabel(t) : group ? t[group] : "";
+  const groupOf = (t) => group === "priority" ? priorityLabel(t) : group ? t[group] || "" : "";
   // A task is in each group of a list it has, like each of its tags.
   const lists = ["tags", "issue_types", "developers"];
   for (const t of sorted) {
@@ -949,7 +969,7 @@ function renderList(tasks, all, more) {
     }
   }
   const names = lists.includes(group) ? [...groups.keys()].sort((a, b) => !a - !b || a.localeCompare(b)) : [...groups.keys()];
-  const none = { priority: tr("No priority"), tags: "No tag", issue_types: tr("No issue type"), developers: tr("No developer") };
+  const none = { priority: tr("No priority"), tags: "No tag", issue_types: tr("No issue type"), developers: tr("No developer"), developer_status: tr("No developer status") };
   $("#list").replaceChildren(...names.flatMap((g) => !groups.get(g).length ? [] : [
     group ? el("h2", { style: group === "status" ? "text-transform:capitalize" : null }, g || none[group] || "", el("span", { class: "count" }, String(groups.get(g).length))) : null,
     ...groups.get(g).map((t) => card(t, all, true)),
@@ -1068,11 +1088,11 @@ const inRange = (side) => (v) => {
   const ends = v.split("..");
   return ends.length > 1 ? ends.length === 2 && ends.every(side) : side(v.replace(/^(>=|<=|>|<)/, ""));
 };
-const isField = (v) => ["description", "priority", "tags", "url", "comments", "images", "type", "developer", "reporter", "pic", "color", "finish", "requested", "estimate", "helper", "tester", "test", "due", "eta"].includes(v);
+const isField = (v) => ["description", "priority", "tags", "url", "comments", "images", "type", "developer", "reporter", "pic", "color", "finish", "requested", "estimate", "helper", "tester", "test", "due", "eta", "devstatus", "linkid", "doc"].includes(v);
 const isPriority = (v) => /^p?[0-3]$/.test(v);
 // What the server takes as each qualifier's value: anything else makes it a plain word.
 const QUALIFIERS = new Map([
-  ["helper", anyText], ["tester", anyText], ["test", anyText], ["due", inRange(isDate)], ["eta", inRange(isDate)],
+  ["helper", anyText], ["tester", anyText], ["test", anyText], ["devstatus", anyText], ["linkid", anyText], ["doc", anyText], ["due", inRange(isDate)], ["eta", inRange(isDate)],
   ["type", anyText], ["developer", anyText], ["reporter", anyText], ["pic", anyText], ["color", anyText],
   ["finish", inRange(isDate)], ["requested", inRange(isDate)],
   ["tag", anyText], ["status", anyText], ["project", anyText], ["title", anyText], ["description", anyText],
@@ -1146,11 +1166,19 @@ function summary(t, ...extra) {
   ];
 }
 
-// The description and chips of a card: the description only where Settings → Task fields shows it.
-function cardSummary(t, row, ...extra) {
-  const [desc, chips] = summary(t, ...extra);
-  const shown = (state.board?.card_fields?.[row ? "list" : "board"] || []).includes("description");
-  return [shown ? desc : null, chips];
+// Whether cards of a view show a field: Settings → Task fields picks them. A board on an older
+// version doesn't pick these, and always shows them.
+function cardShows(field, row) {
+  if (!state.board?.date_format) return true;
+  return (state.board.card_fields?.[row ? "list" : "board"] || []).includes(field);
+}
+
+// The description and chips of a card.
+function cardSummary(t, row) {
+  const shown = (field) => cardShows(field, row);
+  const [desc, chips] = summary(shown("tags") ? t : { ...t, tags: [] },
+    takenChip(t), shown("waiting_on") ? waitChip(t) : null, shown("url") ? urlChip(t) : null);
+  return [(state.board?.card_fields?.[row ? "list" : "board"] || []).includes("description") ? desc : null, chips];
 }
 
 // "P1", or "" for a task without a priority.
@@ -1163,12 +1191,13 @@ const TASK_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple
 
 // The extra fields, in the order Settings and cards show them.
 const EXTRA_FIELDS = [
-  ["description", "Description"],
-  ["issue_types", "Issue type"], ["developers", "Developer"], ["reporters", "Reporter"], ["helpers", "Help people"],
+  ["description", "Description"], ["tags", "Tags"], ["url", "URL"], ["waiting_on", "Waits on"],
+  ["issue_types", "Issue type"], ["developers", "Developer"], ["developer_status", "Developer status"], ["reporters", "Reporter"], ["helpers", "Help people"],
   ["testers", "Tester"], ["test_status", "Tester test status"], ["test_failed_count", "Tester test failed count"],
   ["customer_pic", "Customer PIC"],
   ["requested_at", "Customer request date"], ["dev_estimate", "Dev estimate"], ["boss_estimate", "Boss estimate"],
   ["must_complete_at", "Must complete date"], ["estimate_done_at", "Estimate done date"], ["finish_at", "Finish date"],
+  ["link_id", "Link ID"], ["doc_link", "Document link"], ["created_at", "Created"], ["updated_at", "Updated"],
 ];
 
 // 2026-12-23 as 23/12, with the year only when it isn't this one; with a time, 23/12 17:30.
@@ -1189,6 +1218,8 @@ function overdue(deadline, t) {
   return deadline < `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
 
+const webLink = (text) => (/^https?:\/\/[^\s/]+/i.test(text || "") ? text : null);
+
 // One line of chips, no labels: the field shows in each chip's tooltip, and a small mark tells
 // people and dates apart. Only the fields Settings picks for this view, and only when set.
 function extraLine(t, view) {
@@ -1196,6 +1227,12 @@ function extraLine(t, view) {
   const chips = [];
   const chip = (field, text, mark, cls = "") => chips.push(el("span", { class: `tag extra-${field} ${cls}`.trim(), title: tr(EXTRA_FIELDS.find(([f]) => f === field)[1]) },
     mark ? icon(mark) : null, text));
+  // A web address opens from the card; anything else is shown as it is.
+  const linkChip = (field, value, mark, text) => {
+    const href = webLink(value);
+    chip(field, href ? el("a", { href, target: "_blank", rel: "noopener", title: value, draggable: "false", onclick: (e) => e.stopPropagation() }, text) : text, mark);
+    if (!href) chips[chips.length - 1].title += `: ${value}`;
+  };
   for (const field of fields) {
     const value = t[field];
     if (!value || (Array.isArray(value) && !value.length)) continue;
@@ -1212,6 +1249,11 @@ function extraLine(t, view) {
     else if (field === "requested_at") chip(field, shortDate(value), "calendar");
     else if (field === "dev_estimate") chip(field, value, "clock");
     else if (field === "boss_estimate") chip(field, value, "waits");
+    else if (field === "developer_status") chip(field, value, "rename");
+    else if (field === "link_id") linkChip(field, value, "url", webLink(value) ? value.split("/")[2].replace(/^www\./, "") : value);
+    else if (field === "doc_link") linkChip(field, value, "file", tr("Document"));
+    else if (field === "created_at" && !isPropertyHidden("created")) chip(field, formatDate(value), "calendar");
+    else if (field === "updated_at" && !isPropertyHidden("updated")) chip(field, formatDate(value), "sync");
     else if (field === "finish_at") chip(field, shortDate(value), "finish");
   }
   return chips.length ? el("span", { class: "tags extra" }, chips) : null;
@@ -1414,7 +1456,7 @@ function card(t, showProject, row) {
       el("span", { class: "num", title: tr("Copy {0}", key(t)), onclick: (e) => { e.stopPropagation(); copyKey(key(t)); } },
         showProject ? el("span", { class: "dot", style: `background:${projectColor(t.project)}` }) : null, `#${t.id}`)),
     row ? null : escalated,
-    ...cardSummary(t, row, takenChip(t), waitChip(t), urlChip(t)),
+    ...cardSummary(t, row),
     extra,
     el("button", { type: "button", class: "color-pick", title: tr("Marking color"), "aria-label": tr("Marking color"), draggable: "false",
                    onclick: (e) => { e.stopPropagation(); toggleColorMenu(t, e.currentTarget); } }, icon("palette")));
@@ -1501,12 +1543,17 @@ function wireDrop(col, list, status) {
 const NEW_TITLE = "New task";
 let fresh = null;
 
+// One at a time: a key pressed again before the first one opens would make another.
+let creating = false;
+
 async function newTask(status) {
+  if (creating) return;
   const { projects } = state.board;
   if (!projects.length) { toast(tr("Create a project first")); return; }
   const last = localStorageGet("kanzo.newTaskProject");
   const project = state.project !== "all" ? state.project
     : projects.some((p) => p.slug === last) ? last : projects[0].slug;
+  creating = true;
   try {
     const task = await api("POST", "/tasks", { project, title: NEW_TITLE, status });
     await openTask(task.id);
@@ -1514,7 +1561,7 @@ async function newTask(status) {
     loadBoard();
     $("#p-title").focus({ preventScroll: true });
     $("#p-title").select();
-  } catch (err) { toast(err.message); }
+  } catch (err) { toast(err.message); } finally { creating = false; }
 }
 
 function dropFresh() {
@@ -1600,9 +1647,22 @@ $("#new-project").addEventListener("submit", async (e) => {
 
 const panel = $("#panel");
 let panelTask = null;
-let panelWaits = "";
+// The keys of the tasks the open one waits on.
+let panelWaits = [];
+// Descriptions the server doesn't have yet, by task: kept, and shown, when saving one fails.
+const unsaved = new Map();
+// Edits being saved, by task, and the last request made before one: a reply from before an edit
+// would bring the old text back.
+const inFlight = new Map();
+let taskRequest = 0, beforeEdit = 0;
+let edits = Promise.resolve();
 // Unsent comments by task, so closing the panel doesn't lose one.
 const drafts = new Map();
+
+// One it waits on, with a button that lets go of it.
+const waitLink = (t) => el("span", { class: "wait-link" }, taskLink(t),
+  el("button", { type: "button", class: "ghost", title: tr("Remove"), "aria-label": `${tr("Remove")} ${key(t)}`,
+                 onclick: () => saveWaits(panelWaits.filter((k) => k !== key(t))) }, icon("close")));
 
 const taskLink = (t) => el("button", { type: "button", class: "tag", title: key(t), onclick: () => pick(t) },
   statusIcon(t.status), el("span", {}, t.title));
@@ -1616,6 +1676,7 @@ async function openTask(id) {
   document.querySelectorAll(".card.open").forEach((c) => c.classList.remove("open"));
   document.querySelector(`.card[data-id="${id}"]`)?.classList.add("open");
   $("#p-comment").value = drafts.get(id) || "";
+  $("#p-waits").value = "";
   pending = [];
   renderPending();
   fit($("#p-comment"));
@@ -1646,6 +1707,7 @@ function closeTask() {
 async function refreshTask() {
   const id = state.task;
   if (!id) return;
+  const request = ++taskRequest;
   let data;
   try {
     data = await api("GET", `/tasks/${id}`);
@@ -1655,19 +1717,21 @@ async function refreshTask() {
   }
   // Another task may have taken the panel meanwhile.
   if (state.task !== id) return;
+  // From before an edit, or during one: the edit asks again once it's saved.
+  if (panelTask?.id === id && (request <= beforeEdit || inFlight.get(id))) return;
   // A board on an older version sends neither list.
   const { task, comments, images, waits_on = [], blocks = [] } = data;
   panelTask = task;
-  panelWaits = waits_on.map(key).join(", ");
+  panelWaits = waits_on.map(key);
   $("#p-key").textContent = key(task);
   $("#p-key").title = tr("Copy {0}", key(task));
   // Never overwrite what is being picked.
   if (state.menu !== PROJECT_PICK_MENU) renderProjectPick(task);
-  for (const [field, value] of [[$("#p-title"), task.title], [$("#p-desc"), task.description], [$("#p-tags"), task.tags.join(", ")], [$("#p-url"), task.url || ""], [$("#p-waits"), panelWaits]]) {
+  for (const [field, value] of [[$("#p-title"), task.title], [$("#p-desc"), unsaved.get(id) ?? task.description], [$("#p-tags"), task.tags.join(", ")], [$("#p-url"), task.url || ""]]) {
     // What is being typed in the description stays: the editor is not the textarea.
     if (document.activeElement !== field && !(field === $("#p-desc") && descEditor.focused())) { field.value = value; fit(field); }
   }
-  showDesc();
+  afterPress(showDesc);
   const status = $("#p-status");
   const statuses = state.board ? state.board.statuses : [task.status];
   status.replaceChildren(...statuses.map((s) => el("option", { value: s }, s)));
@@ -1676,11 +1740,11 @@ async function refreshTask() {
   $("#p-human").checked = task.human;
   $("#p-priority").value = priorityLabel(task);
   renderExtraFields(task);
-  $("#p-waits-links").replaceChildren(...waits_on.map(taskLink));
+  $("#p-waits-links").replaceChildren(...waits_on.map(waitLink));
   $("#p-blocks").replaceChildren(...blocks.map(taskLink));
   $("#p-blocks-row").hidden = !blocks.length;
-  $("#p-created").replaceChildren(timeEl(task.created_at));
-  $("#p-updated").replaceChildren(timeEl(task.updated_at));
+  $("#p-created").replaceChildren(stampEl(task.created_at));
+  $("#p-updated").replaceChildren(stampEl(task.updated_at));
   $("#p-comment-count").textContent = comments.length ? String(comments.length) : "";
   $("#p-images").replaceChildren(...images.filter((i) => i.comment_id === null).map((i) =>
     thumb(i.file, async () => {
@@ -1764,18 +1828,39 @@ function pickTaskProject(slug) {
 
 function fit(t) {
   if (t.tagName !== "TEXTAREA") return;
+  // Measuring it makes it short for a moment, which would scroll what it is in.
+  const scroller = scrollerOf(t), top = scroller.scrollTop;
   t.style.height = "auto";
   t.style.height = t.scrollHeight + "px";
+  scroller.scrollTop = top;
 }
 
+// Edits go one after the other, so the last one typed is the one that stays.
 async function patchTask(fields) {
   if (!panelTask) return;
-  if (fresh === panelTask.id) fresh = null;
+  const task = panelTask, { id, description } = task, board = state.on, text = fields.description;
+  if (fresh === id) fresh = null;
+  if (text !== undefined) {
+    unsaved.set(id, text);
+    // What the next edit is compared with.
+    task.description = text.trim();
+  }
+  beforeEdit = taskRequest;
+  inFlight.set(id, (inFlight.get(id) || 0) + 1);
+  const edit = edits.then(() => api("PATCH", `/tasks/${id}`, fields, board));
+  edits = edit.catch(() => {});
+  let failed = false;
   try {
-    await api("PATCH", `/tasks/${panelTask.id}`, fields);
-    await refreshTask();
-    loadBoard();
-  } catch (e) { toast(e.message); refreshTask(); }
+    await edit;
+    if (text !== undefined && unsaved.get(id) === text) unsaved.delete(id);
+  } catch (e) {
+    failed = true;
+    if (text !== undefined) task.description = description;
+    toast(text !== undefined ? tr("Not saved, but your text is still here: {0}", e.message) : e.message);
+  }
+  if (inFlight.get(id) > 1) inFlight.set(id, inFlight.get(id) - 1); else inFlight.delete(id);
+  await refreshTask();
+  if (!failed) loadBoard();
 }
 
 function cancelField(e, saved) {
@@ -1853,7 +1938,8 @@ const descEditor = mdEditor($("#p-desc"), {
   onBlur: () => {
     const text = descEditor.value();
     if (panelTask && text.trim() !== panelTask.description) patchTask({ description: text });
-    showDesc();
+    else if (panelTask) unsaved.delete(panelTask.id);
+    afterPress(showDesc);
   },
   // A picture goes with the task, as a thumbnail below the text.
   onImages: (images) => attachImages(images, false),
@@ -1869,16 +1955,18 @@ function showDesc() {
   else view.innerHTML = markdown(desc.value);
 }
 
-function editDesc() {
-  $("#p-desc-view").hidden = true;
-  descEditor.root.hidden = false;
-  descEditor.load($("#p-desc").value);
-  descEditor.focus();
+// `at` is the click that asked for it, if one did.
+function editDesc(at) {
+  descEditor.open($("#p-desc-view"), $("#p-desc").value, at);
 }
 
 // A click on a link opens it instead of editing, and a click on a block's title opens or closes it.
 $("#p-desc-view").addEventListener("mousedown", (e) => { if (e.target.closest("a, summary")) e.preventDefault(); });
-$("#p-desc-view").addEventListener("focus", editDesc);
+// The keyboard edits as it gets here. A click waits for its end: dragging over the text selects it.
+$("#p-desc-view").addEventListener("focus", () => { if (!pressed) editDesc(); });
+$("#p-desc-view").addEventListener("click", (e) => {
+  if (!e.target.closest("a, summary") && getSelection().isCollapsed) editDesc(e);
+});
 
 $("#p-status").addEventListener("change", (e) => patchTask({ status: e.target.value }));
 $("#p-priority").addEventListener("change", (e) => patchTask({ priority: e.target.value }));
@@ -1950,6 +2038,7 @@ for (const [zone, toComment] of [[$("#p-desc").closest(".section"), false], [$("
 }
 
 const cleanTags = (text) => [...new Set(text.split(",").map((t) => t.trim().replace(/\s+/g, " ").toLowerCase()).filter(Boolean))];
+$("#p-tags").addEventListener("input", () => renderTagOptions());
 $("#p-tags").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); e.target.blur(); }
   else if (e.key === "Escape") leaveField(e);
@@ -1966,7 +2055,9 @@ const extraText = (task, field) => Array.isArray(task[field]) ? task[field].join
 
 function renderExtraFields(task) {
   for (const input of panel.querySelectorAll("[data-extra]")) {
-    if (document.activeElement !== input) input.value = extraText(task, input.dataset.extra);
+    const value = extraText(task, input.dataset.extra);
+    if (PICKS[input.dataset.extra]) renderPick(input, value);
+    else if (document.activeElement !== input) input.value = value;
   }
   // Swatches and issue types are buttons, redrawn in place.
   const current = task.color || "";
@@ -1982,16 +2073,52 @@ function renderExtraFields(task) {
   $("#p-issue-types").replaceChildren(...types.map((type) => {
     const on = (task.issue_types || []).includes(type);
     return el("button", { type: "button", class: `tag type type-${type.replace(/[^a-z0-9-]/g, "")}` + (on ? " on" : ""), "aria-pressed": String(on),
-                          onclick: () => {
-                            const now = task.issue_types || [];
-                            patchTask({ issue_types: (on ? now.filter((t) => t !== type) : [...now, type]).join(",") });
-                          } }, type);
+                          onclick: () => patchTask({ issue_types: on ? "" : type }) }, type);
   }), ...(types.length ? [] : [el("span", { class: "hint" }, tr("Add issue types in Settings"))]));
+  renderTagOptions();
+  $("#url-options").replaceChildren(...(state.board?.url_options || []).map((url) => el("option", { value: url })));
+  for (const link of panel.querySelectorAll("[data-open]")) {
+    const href = webLink(task[link.dataset.open]);
+    link.hidden = !href;
+    if (href) link.href = href;
+  }
+}
+
+// The tags Settings lists: a click puts one on the task or takes it off, with what is typed in the field.
+function renderTagOptions() {
+  const input = $("#p-tags"), now = cleanTags(input.value);
+  $("#p-tag-options").replaceChildren(...(state.board?.tag_options || []).map((tag) => {
+    const on = now.includes(tag);
+    return el("button", { type: "button", class: "tag" + (on ? " on" : ""), "aria-pressed": String(on),
+                          onmousedown: (e) => e.preventDefault(),
+                          onclick: () => {
+                            const tags = cleanTags(input.value);
+                            input.value = (tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag]).join(", ");
+                            renderTagOptions();
+                            patchTask({ tags: input.value });
+                          } }, tag);
+  }));
+}
+
+// The fields with one value from a list in Settings, and which list.
+const PICKS = { developers: "people", reporters: "people", helpers: "people", testers: "people", developer_status: "developer_statuses" };
+const EDIT_LIST = "\u0000edit";
+
+function renderPick(select, current) {
+  const list = state.board?.[PICKS[select.dataset.extra]] || [];
+  // One taken off the list stays on the task until another is picked.
+  const values = ["", ...list, ...(current && !list.includes(current) ? [current] : [])];
+  // Only when they change: redrawing them would close the list while it's open.
+  if (select.dataset.values !== JSON.stringify(values)) {
+    select.dataset.values = JSON.stringify(values);
+    select.replaceChildren(...values.map((v) => el("option", { value: v }, v || "–")), el("option", { value: EDIT_LIST }, tr("Edit this list…")));
+  }
+  select.value = current;
 }
 
 for (const input of panel.querySelectorAll("[data-extra]")) {
   const field = input.dataset.extra;
-  const many = ["developers", "reporters", "helpers", "testers", "customer_pic"].includes(field);
+  const many = field === "customer_pic";
   // Each name once, as first typed, whatever its case: as the server keeps it.
   const clean = (v) => {
     if (!many) return v.trim();
@@ -2003,18 +2130,24 @@ for (const input of panel.querySelectorAll("[data-extra]")) {
   };
   const save = () => {
     if (!panelTask) return;
+    if (input.value === EDIT_LIST) {
+      input.value = extraText(panelTask, field);
+      openSettings("fields");
+      return;
+    }
     const value = clean(input.value);
     // datetime-local may say 17:30:00; the task keeps minutes.
     const saved = extraText(panelTask, field);
     if (input.tagName === "SELECT") { if (value !== saved) patchTask({ [field]: value }); return; }
-    if (value.slice(0, 16) !== saved.slice(0, 16)) patchTask({ [field]: value });
+    const same = input.type === "datetime-local" ? value.slice(0, 16) === saved.slice(0, 16) : value === saved;
+    if (!same) patchTask({ [field]: value });
     else input.value = saved;
   };
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); input.blur(); }
     else if (e.key === "Escape") cancelField(e, panelTask ? extraText(panelTask, field) : "");
   });
-  input.addEventListener("blur", save);
+  if (input.tagName !== "SELECT") input.addEventListener("blur", save);
   // A date picker's pick is a change, without leaving the field.
   if (input.tagName === "SELECT") input.addEventListener("change", save);
   if (input.type === "date" || input.type === "datetime-local") input.addEventListener("change", () => { if (document.activeElement !== input) save(); });
@@ -2043,31 +2176,37 @@ function closeWaits() {
   $("#p-waits").setAttribute("aria-expanded", "false");
 }
 
-// The search behind the filter, for what's typed after the last comma.
+// The open tasks of the project, or those the search behind the filter finds for what's typed. A
+// key, like api#12, finds one in any project.
 async function findWaits() {
-  const parts = $("#p-waits").value.split(",").map((part) => part.trim());
-  const words = parts[parts.length - 1];
-  if (!words || !panelTask) { closeWaits(); return; }
+  if (!panelTask) return;
   const { id, project } = panelTask;
+  const words = $("#p-waits").value.trim();
+  const scope = words.includes("#") ? "" : `project:${project} -status:done -status:closed `;
   const request = ++waitRequest;
   try {
-    const found = await api("GET", "/search?q=" + encodeURIComponent(`project:${project} -status:done -status:closed ${words}`));
+    const found = await api("GET", "/search?q=" + encodeURIComponent(scope + words));
     if (request !== waitRequest) return;
-    waitResults = found.filter((t) => t.id !== id && !parts.includes(key(t))).slice(0, 8);
+    waitResults = found.filter((t) => t.id !== id && !panelWaits.includes(key(t)));
     waitSelected = 0;
     const list = $("#p-waits-list");
     list.replaceChildren(...waitResults.map((t, i) => el("button", { type: "button", tabindex: "-1", role: "option", class: "result" + (i === 0 ? " selected" : ""),
-                                                                     onmousemove: () => selectWait(i),
-                                                                     // Before the field loses focus, which would save half a word.
-                                                                     onmousedown: (e) => { e.preventDefault(); pickWait(t); } },
+                                                                     onmousemove: () => selectWait(i), onclick: () => pickWait(t) },
       el("span", { class: "mono" }, `#${t.id}`),
       el("span", { class: "title" }, t.title),
       el("span", { class: "meta" }, t.status))));
-    if (!waitResults.length) list.append(el("span", { class: "note" }, "No tasks match."));
+    if (!waitResults.length) list.append(el("span", { class: "note" }, tr("No tasks match.")));
+    // The search gives 30 at most.
+    else if (found.length >= 30) list.append(el("span", { class: "note" }, tr("Type to find more")));
     list.hidden = false;
     $("#p-waits").setAttribute("aria-expanded", "true");
     highlight("search", list, wordsOf(words));
   } catch (err) { toast(err.message); }
+}
+
+function saveWaits(keys) {
+  panelWaits = keys;
+  patchTask({ waits_on: keys.join(", ") });
 }
 
 function selectWait(i) {
@@ -2077,26 +2216,37 @@ function selectWait(i) {
   rows[waitSelected].scrollIntoView({ block: "nearest" });
 }
 
+// The list stays open, for another.
 function pickWait(t) {
-  const input = $("#p-waits");
-  const kept = input.value.split(",").slice(0, -1).map((part) => part.trim()).filter(Boolean);
-  input.value = [...kept, key(t)].join(", ") + ", ";
-  closeWaits();
+  $("#p-waits").value = "";
+  saveWaits([...panelWaits, key(t)]);
+  findWaits();
 }
 
-$("#p-waits").addEventListener("input", () => { clearTimeout(waitTimer); waitTimer = setTimeout(findWaits, 120); });
+// A press in the list, or on its scrollbar, leaves the focus in the field.
+$("#p-waits-list").addEventListener("mousedown", (e) => e.preventDefault());
+$("#p-waits").addEventListener("focus", findWaits);
+$("#p-waits").addEventListener("click", () => { if ($("#p-waits-list").hidden) findWaits(); });
+$("#p-waits").addEventListener("input", () => {
+  // Enter must not pick from the list of what was typed before.
+  waitResults = [];
+  waitRequest++;
+  clearTimeout(waitTimer);
+  waitTimer = setTimeout(findWaits, 120);
+});
 $("#p-waits").addEventListener("keydown", (e) => {
-  const listed = waitResults.length > 0;
+  const listed = waitResults.length > 0 && !$("#p-waits-list").hidden;
   if ((e.key === "ArrowDown" || e.key === "ArrowUp") && listed) { e.preventDefault(); selectWait(waitSelected + (e.key === "ArrowDown" ? 1 : -1)); }
-  else if (e.key === "Enter") { e.preventDefault(); if (listed) pickWait(waitResults[waitSelected]); else e.target.blur(); }
+  else if (e.key === "Enter") {
+    e.preventDefault();
+    const typed = e.target.value.trim();
+    if (listed) pickWait(waitResults[waitSelected]);
+    else if (/#\d+$/.test(typed)) { e.target.value = ""; saveWaits([...panelWaits, typed]); }
+  }
   else if (e.key === "Escape" && !$("#p-waits-list").hidden) { e.stopPropagation(); closeWaits(); }
-  else if (e.key === "Escape") cancelField(e, panelWaits);
+  else if (e.key === "Escape") cancelField(e, "");
 });
-$("#p-waits").addEventListener("blur", (e) => {
-  closeWaits();
-  e.target.value = e.target.value.replace(/[,\s]+$/, "");
-  if (panelTask && e.target.value !== panelWaits) patchTask({ waits_on: e.target.value });
-});
+$("#p-waits").addEventListener("blur", (e) => { closeWaits(); e.target.value = ""; });
 
 $("#p-comment-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -2199,10 +2349,12 @@ $("#search").addEventListener("keydown", (e) => {
 // The Filters form: a box for each thing a task has, which writes the query the search box
 // already understands, and reads it back, so typing and the form never disagree.
 const FILTER_TEXT = [["reporter", "Reporter"], ["developer", "Developer"], ["helper", "Help people"], ["tester", "Tester"],
-                     ["pic", "Customer PIC"], ["tag", "Tag"]];
+                     ["pic", "Customer PIC"], ["tag", "Tag"], ["linkid", "Link ID"]];
+// What a filter's box suggests, by the lists in Settings.
+const FILTER_LISTS = { reporter: "people", developer: "people", helper: "people", tester: "people", tag: "tag_options" };
 const FILTER_DATES = [["due", "Must complete date"], ["eta", "Estimate done date"], ["finish", "Finish date"],
-                      ["requested", "Customer request date"], ["created", "Created"]];
-const FILTER_KEYS = [...FILTER_TEXT.map(([k]) => k), ...FILTER_DATES.map(([k]) => k), "type", "test", "status", "priority", "color"];
+                      ["requested", "Customer request date"], ["created", "Created"], ["updated", "Updated"]];
+const FILTER_KEYS = [...FILTER_TEXT.map(([k]) => k), ...FILTER_DATES.map(([k]) => k), "type", "test", "devstatus", "status", "priority", "color"];
 const queryParts = (q) => q.match(/(?:[^\s"]+|"[^"]*"?)+/g) || [];
 const quoteValue = (v) => (/\s/.test(v) ? `"${v}"` : v);
 const dayText = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -2226,13 +2378,14 @@ function formQuery() {
     else if (to) parts.push(`${key}:<=${to}`);
   }
   if ($("#search-filters [data-open]").checked) parts.push("-status:done", "-status:closed");
+  if ($("#search-filters [data-doc]").checked) parts.push("has:doc");
   return parts;
 }
 
 function applyForm() {
   const input = $("#search");
   // What the form doesn't own stays, and the form's parts go after it.
-  const kept = queryParts(input.value).filter((p) => !filterValue(p) && p !== "-status:done" && p !== "-status:closed");
+  const kept = queryParts(input.value).filter((p) => !filterValue(p) && p !== "-status:done" && p !== "-status:closed" && p !== "has:doc");
   input.value = [...kept, ...formQuery()].join(" ");
   paintQuery(input);
   clearTimeout(searchTimer);
@@ -2256,6 +2409,7 @@ function syncForm() {
   }
   const parts = queryParts($("#search").value);
   $("[data-open]", box).checked = parts.includes("-status:done") && parts.includes("-status:closed");
+  $("[data-doc]", box).checked = parts.includes("has:doc");
 }
 
 function buildFilterForm() {
@@ -2276,9 +2430,11 @@ function buildFilterForm() {
   const day = (offset) => { const d = new Date(); d.setDate(d.getDate() + offset); return dayText(d); };
   const monday = () => { const d = new Date(); return -((d.getDay() + 6) % 7); };
   box.replaceChildren(
+    ...["people", "tag_options"].map((list) => el("datalist", { id: `filter-${list}` }, (board[list] || []).map((v) => el("option", { value: v })))),
     el("div", { class: "filter-grid" },
-      ...FILTER_TEXT.map(([key, label]) => field(label, el("input", { class: "field", "data-filter": key, autocomplete: "off", spellcheck: "false" }))),
+      ...FILTER_TEXT.map(([key, label]) => field(label, el("input", { class: "field", "data-filter": key, list: FILTER_LISTS[key] ? `filter-${FILTER_LISTS[key]}` : null, autocomplete: "off", spellcheck: "false" }))),
       field("Issue type", select("type", board.issue_types.map((t) => [t]))),
+      field("Developer status", select("devstatus", (board.developer_statuses || []).map((s) => [s]))),
       field("Tester test status", select("test", ["doing", "done", "failed"].map((s) => [s, tr(s)]))),
       field("Status", select("status", board.statuses.map((s) => [s, tr(s)]))),
       field("Priority", select("priority", ["P0", "P1", "P2", "P3"].map((p) => [p]))),
@@ -2290,6 +2446,7 @@ function buildFilterForm() {
       shortcut("This week", () => day(monday()), () => day(monday() + 6)),
       shortcut("Overdue", () => "", () => day(-1)),
       el("label", { class: "filter-open" }, el("input", { type: "checkbox", "data-open": "" }), tr("Not done yet")),
+      el("label", { class: "filter-open", style: "margin-left:0" }, el("input", { type: "checkbox", "data-doc": "" }), tr("Has a document")),
       el("button", { type: "button", class: "btn", onclick: () => { $("#search").value = ""; paintQuery($("#search")); syncForm(); runSearch(); } }, tr("Clear"))));
   box.oninput = box.onchange = applyForm;
   syncForm();
@@ -2305,11 +2462,18 @@ function toggleSearchFilters(open = $("#search-filters").hidden) {
 $("#search-filters-toggle").addEventListener("click", () => toggleSearchFilters());
 $("#search").addEventListener("input", () => { if (!$("#search-filters").hidden) syncForm(); });
 
+// Keys an input method takes while it composes a word, like the Enter that picks it, are its own:
+// no field or shortcut sees them. Some browsers say so only with the key code.
+document.addEventListener("keydown", (e) => { if (e.isComposing || e.keyCode === 229) e.stopImmediatePropagation(); }, true);
+
 document.addEventListener("keydown", (e) => {
   // The board waits behind a question, as it would behind confirm().
   if (!$("#ask-dialog").hidden) return;
-  const typing = e.target.closest("input, textarea, select");
-  const plain = !typing && !e.metaKey && !e.ctrlKey;
+  const typing = isTyping(e.target);
+  // One letter is a shortcut only on the board itself: over an open task or a dialog it's most
+  // likely text whose field just lost the focus.
+  const plain = !typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !state.task && !creating
+    && !document.querySelector(".search-dialog:not([hidden])");
   if (e.key === "Escape" && state.menu) {
     const pick = state.menu === PROJECT_PICK_MENU;
     closeMenu();
@@ -2807,17 +2971,42 @@ function renderCardFieldSettings() {
       el("input", { type: "checkbox", checked: (shown[view] || []).includes(field), "aria-label": `${tr(name)} (${view})`,
                     onchange: (e) => saveSetting(e.target, { view, field, shown: e.target.checked }) }),
       el("span")))))));
-  $("#settings-issue-types").value = (state.board?.issue_types || []).join(", ");
+  $("#settings-date-format").value = state.board?.date_format || "DD.MM.YYYY";
+  for (const [list] of SETTINGS_LISTS) $(`#settings-${list}`).value = listText(list);
 }
 
-$("#settings-issue-types").addEventListener("change", async (e) => {
+// The lists fields are picked from. Links go one to a line, as one can have a comma.
+const SETTINGS_LISTS = [
+  ["people", "People", "Who a task's developer, reporter, helper and tester can be, comma-separated.", "Huy, Nam, Lan"],
+  ["issue_types", "Issue types", "What a task's issue type can be, comma-separated. Taking one off the list leaves it on the tasks that have it.", "bug, feature, improvement"],
+  ["developer_statuses", "Developer statuses", "How far a developer can be with a task, comma-separated.", "not started, in progress, done"],
+  ["tag_options", "Tags", "Tags to pick with a click, comma-separated. A task can still have others.", "ui, api, urgent"],
+  ["url_options", "Links", "Links to pick a task's URL from, one on each line. A task can still have another.", "https://github.com/you/repo"],
+];
+const listText = (list) => (state.board?.[list] || []).join(list === "url_options" ? "\n" : ", ");
+
+$("#settings-lists").append(...SETTINGS_LISTS.flatMap(([list, name, about, example]) => {
+  const input = el(list === "url_options" ? "textarea" : "input", { class: "field", id: `settings-${list}`, rows: list === "url_options" ? "3" : null,
+                                                                    placeholder: example, autocomplete: "off", spellcheck: "false", "aria-label": name });
+  input.addEventListener("change", async () => {
+    try {
+      await api("PATCH", "/settings", { list, values: input.value });
+      await loadBoard();
+      input.value = listText(list);
+      refreshTask();
+    } catch (err) { toast(err.message); }
+  });
+  if (list !== "url_options") input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+  return [el("h3", {}, name), el("p", {}, about), input];
+}));
+
+$("#settings-date-format").addEventListener("change", async (e) => {
   try {
-    await api("PATCH", "/settings", { issue_types: e.target.value });
+    await api("PATCH", "/settings", { date_format: e.target.value });
     await loadBoard();
-    e.target.value = (state.board?.issue_types || []).join(", ");
+    refreshTask();
   } catch (err) { toast(err.message); }
 });
-$("#settings-issue-types").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
 
 // A build with no release server (this fork) is updated by hand, so its update buttons go away.
 let updatesOff = false;
@@ -2936,7 +3125,7 @@ window.addEventListener("appinstalled", () => { $("#install").hidden = true; });
 $("#install").addEventListener("click", () => installPrompt.prompt());
 
 setInterval(() => {
-  document.querySelectorAll("time[datetime]").forEach((t) => { t.textContent = ago(t.getAttribute("datetime")); });
+  document.querySelectorAll("time[datetime]").forEach((t) => { t.textContent = (t.hasAttribute("data-stamp") ? stamp : ago)(t.getAttribute("datetime")); });
 }, 60000);
 
 // The dictionary is served separately and only fetched when the board isn't

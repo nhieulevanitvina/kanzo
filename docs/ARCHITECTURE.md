@@ -33,7 +33,7 @@ src/
   `COMPATIBLE_FROM = 4` không đổi → bản Kanzo gốc vẫn mở được DB của fork (chỉ không hiện phần mới).
 - `meta` (key/value) giữ bộ đếm thay đổi (`changes`) và cài đặt (`hidden_properties`, `issue_types`,
   `card_fields_board`, `card_fields_list`...). Trigger tăng `changes` mỗi khi dữ liệu đổi → client poll `/api/changes`.
-- **Fork dùng migration số 18, 19, 20.** Khi merge upstream, các migration mới của upstream sẽ đụng số — xử lý thủ công
+- **Fork dùng migration số 18 đến 22.** Khi merge upstream, các migration mới của upstream sẽ đụng số — xử lý thủ công
   (đánh lại số / chèn migration chuyển tiếp).
 
 | # | Nội dung |
@@ -45,6 +45,9 @@ src/
 Quy ước giá trị: danh sách người/loại là chuỗi phân cách dấu phẩy (như `tags`); ngày giờ `YYYY-MM-DDTHH:MM`
 (giờ địa phương); `requested_at` chỉ ngày `YYYY-MM-DD`; rỗng = chưa đặt. Tên người: giữ cách viết của lần gõ đầu,
 khử trùng không phân biệt hoa thường (`clean_names`). Ngày nhập dạng `2026-12-31`, có/không giờ đều được (`clean_datetime`).
+
+Migration 22: `developer_status, link_id, doc_link`; `issue_types, developers, reporters, helpers, testers` chỉ còn **1 giá trị** (danh sách cũ giữ mục đầu, server từ chối nhiều hơn 1);
+thêm `tags,url,waiting_on` vào `card_fields_*` đã lưu để card không mất các chip đó. Danh sách cấu hình nằm ở `meta`: `people, developer_statuses, tag_options, url_options, issue_types` (`Store::set_list`), và `date_format`.
 
 Migration 21: `test_status`, `test_failed_count` (+ trigger sự kiện), `must_complete_at` cắt còn `YYYY-MM-DD` (`clean_day`).
 
@@ -86,6 +89,11 @@ Trang đọc mặc định ở chế độ **Read** (click không sửa); nút E
   bằng toolbar + vùng `contenteditable`. HTML→Markdown: `htmlToMarkdown()`; Markdown→HTML cho editor: `markdownToEditable()` (dùng `markdown()`).
   `markdown()` (app.js) hỗ trợ list lồng nhau (`nestedList`), `:::collapse`, escape bằng `\`. Thụt/lùi list tự viết (`indent()`), vì execCommand sinh DOM sai;
   lệnh khác bọc `keepCaret()` vì Chrome đưa con trỏ về đầu khối. Tránh lookbehind regex (trình duyệt cũ).
+- Quy tắc cho editor (đã từng lỗi, đừng phá):
+  - Phím tắt một chữ (`n f h /`) phải qua `isTyping()` (tính cả `contenteditable`) và chỉ chạy khi không mở task/hộp thoại.
+  - Phím bộ gõ đang dùng (`isComposing`/229) bị chặn ở capture trên `document`; không sửa DOM của editor giữa `compositionstart` và `compositionend`.
+  - Việc làm trang xê dịch (hiện toolbar, đổi sang chế độ đọc) đi qua `afterPress()`, nếu không cú click sẽ trượt.
+  - Lưu qua `patchTask()`: xếp hàng tuần tự, bỏ phản hồi cũ hơn lần sửa, giữ chữ chưa lưu được trong `unsaved`.
 - i18n: `LANG` (`localStorage kanzo.lang`, mặc định theo trình duyệt: en / vi / zh-cn); từ điển nạp `i18n/<lang>.js`;
   `walkStatic()` dịch chữ tĩnh của HTML theo khớp nguyên chuỗi; chuỗi thiếu → giữ tiếng Anh. Đổi ngôn ngữ = reload.
 - File JS/HTML ở working tree có thể bị đổi CRLF bởi công cụ; repo dùng **LF** (`git ls-files --eol` để kiểm).
